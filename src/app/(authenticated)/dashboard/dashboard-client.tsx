@@ -80,8 +80,8 @@ export function DashboardClient({ initialData, userName }: { initialData: Dashbo
     </header>
 
     <section aria-label="Order summary" className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-      <div className="grid gap-5 xl:grid-cols-[220px_minmax(0,1fr)] xl:gap-7">
-        <div className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 xl:mx-0 xl:flex-col xl:overflow-visible xl:px-0 xl:pb-0" role="group" aria-label="Order summary period">
+      <div className="space-y-3">
+        <div className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1" role="group" aria-label="Order summary period">
           {summaryFilters.map((filter) => {
             const isActive = summaryPeriod === filter.value;
             return <button
@@ -89,7 +89,7 @@ export function DashboardClient({ initialData, userName }: { initialData: Dashbo
               type="button"
               onClick={() => setSummaryPeriod(filter.value)}
               aria-pressed={isActive}
-              className={`relative shrink-0 rounded-md px-3 py-2 text-left text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e10600] focus-visible:ring-offset-1 xl:w-full ${isActive ? 'bg-[#fff5f5] text-[#b80505]' : 'text-slate-400 hover:bg-[#fff5f5] hover:text-slate-700'}`}
+              className={`relative shrink-0 rounded-md px-3 py-2 text-left text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e10600] focus-visible:ring-offset-1 ${isActive ? 'bg-[#fff5f5] text-[#b80505]' : 'text-slate-400 hover:bg-[#fff5f5] hover:text-slate-700'}`}
             >
               <span className={`absolute inset-y-2 left-0 w-0.5 rounded-full bg-[#e10600] transition-opacity ${isActive ? 'opacity-100' : 'opacity-0'}`} aria-hidden="true" />
               {filter.label}
@@ -97,17 +97,19 @@ export function DashboardClient({ initialData, userName }: { initialData: Dashbo
           })}
         </div>
 
-        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+        <div className="-mx-1 grid min-w-0 auto-cols-[minmax(150px,1fr)] grid-flow-col gap-3 overflow-x-auto px-1 pb-1">
           {orderCards.map(({ label, bucket, icon: Icon, accent, iconWrap, value }) => {
             const metric = activeOrderSummary[bucket];
-            return <article key={bucket} className={`flex min-w-0 flex-col rounded-lg border border-t-4 border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-800 ${accent}`}>
-              <div className="flex items-center gap-3">
-                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ring-4 ${iconWrap}`}><Icon className="h-5 w-5" aria-hidden="true" /></span>
-                <h2 className="min-w-0 text-sm font-extrabold text-slate-700 dark:text-slate-200">{label}</h2>
+            return <article key={bucket} className={`flex min-w-0 flex-col rounded-lg border border-t-[3px] border-slate-200 bg-white px-3 py-2.5 shadow-sm dark:border-slate-700 dark:bg-slate-800 ${accent}`}>
+              <div className="flex items-center gap-2">
+                <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ring-2 ${iconWrap}`}><Icon className="h-4 w-4" aria-hidden="true" /></span>
+                <h2 className="min-w-0 truncate text-xs font-extrabold text-slate-700 dark:text-slate-200">{label}</h2>
               </div>
-              <p className={`mt-4 text-2xl font-extrabold leading-none tabular-nums ${value}`}>{metric.count.toLocaleString('en-LK')}</p>
-              <p className="mt-1.5 whitespace-nowrap text-sm font-semibold tabular-nums text-slate-600 dark:text-slate-300">{money(metric.total)}</p>
-              <div className="mt-3 flex items-center justify-between gap-3 border-t border-slate-100 pt-2.5 text-xs font-bold text-slate-500 dark:border-slate-700 dark:text-slate-400">
+              <div className="mt-2 flex items-baseline justify-between gap-2">
+                <p className={`text-xl font-extrabold leading-none tabular-nums ${value}`}>{metric.count.toLocaleString('en-LK')}</p>
+                <p className="whitespace-nowrap text-xs font-semibold tabular-nums text-slate-600 dark:text-slate-300">{money(metric.total)}</p>
+              </div>
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
                 <span>Commission</span><span className="whitespace-nowrap tabular-nums">Rs. 0</span>
               </div>
             </article>;

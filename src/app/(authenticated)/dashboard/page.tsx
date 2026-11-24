@@ -4,11 +4,8 @@ import { getScopedPrismaClient } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { DashboardClient } from "./dashboard-client";
 
-function dateKey(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+function monthKey(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
 
 async function getDashboardData(tenantId: string) {
@@ -24,22 +21,25 @@ async function getDashboardData(tenantId: string) {
   const startOfMonth = new Date(startOfToday.getFullYear(), startOfToday.getMonth(), 1);
   const startOfSecondHalf = new Date(startOfToday.getFullYear(), startOfToday.getMonth(), 16);
   const endOfFirstHalf = new Date(startOfToday.getFullYear(), startOfToday.getMonth(), 16);
-  const graphEnd = new Date(startOfTomorrow.getTime() - 1);
-  const start = new Date(graphEnd);
-  start.setDate(start.getDate() - 89);
-  start.setHours(0, 0, 0, 0);
+  const chartMonths = 12;
+  const chartStart = new Date(startOfToday.getFullYear(), startOfToday.getMonth() - (chartMonths - 1), 1);
 
   const orderSummaryStart = startOfWeek < startOfMonth ? startOfWeek : startOfMonth;
-  const [deliveredOrders, leads, summaryOrders] = await Promise.all([
+  const [chartOrders, leads, summaryOrders] = await Promise.all([
     prisma.order.findMany({
       where: {
-        status: "DELIVERED",
         OR: [
-          { deliveredAt: { gte: start, lte: graphEnd } },
-          { deliveredAt: null, updatedAt: { gte: start, lte: graphEnd } },
+          { shippedAt: { gte: chartStart, lt: startOfTomorrow } },
+          {
+            status: "DELIVERED",
+            OR: [
+              { deliveredAt: { gte: chartStart, lt: startOfTomorrow } },
+              { deliveredAt: null, updatedAt: { gte: chartStart, lt: startOfTomorrow } },
+            ],
+          },
         ],
       },
-      select: { total: true, deliveredAt: true, updatedAt: true },
+      select: { total: true, status: true, shippedAt: true, deliveredAt: true, updatedAt: true },
     }),
     prisma.lead.groupBy({ by: ["status"], _count: { _all: true } }),
     prisma.order.findMany({
@@ -101,18 +101,22 @@ async function getDashboardData(tenantId: string) {
       : emptySummary(),
   };
 
-  const daily = new Map<string, { revenue: number; orders: number }>();
-  for (let offset = 0; offset < 90; offset++) {
-    const date = new Date(start);
-    date.setDate(start.getDate() + offset);
-    daily.set(dateKey(date), { revenue: 0, orders: 0 });
+  const monthly = new Map<string, { shipped: number; delivered: number; deliveredOrders: number }>();
+  for (let offset = 0; offset < chartMonths; offset++) {
+    monthly.set(monthKey(new Date(chartStart.getFullYear(), chartStart.getMonth() + offset, 1)), { shipped: 0, delivered: 0, deliveredOrders: 0 });
   }
-  for (const order of deliveredOrders) {
-    const key = dateKey(order.deliveredAt ?? order.updatedAt);
-    const bucket = daily.get(key);
-    if (bucket) {
-      bucket.revenue += order.total;
-      bucket.orders += 1;
+  for (const order of chartOrders) {
+    if (order.shippedAt) {
+      const bucket = monthly.get(monthKey(order.shippedAt));
+      if (bucket) bucket.shipped += order.total;
+    }
+    if (order.status === OrderStatus.DELIVERED) {
+      const deliveredOn = order.deliveredAt ?? order.updatedAt;
+      const bucket = deliveredOn >= chartStart ? monthly.get(monthKey(deliveredOn)) : undefined;
+      if (bucket) {
+        bucket.delivered += order.total;
+        bucket.deliveredOrders += 1;
+      }
     }
   }
 
@@ -124,7 +128,7 @@ async function getDashboardData(tenantId: string) {
   const convertedLeads = leadsByStatus.find((item) => item.status === LeadStatus.CONFIRMED)?.count ?? 0;
 
   return {
-    sales: Array.from(daily, ([date, values]) => ({ date, ...values })),
+    monthlySales: Array.from(monthly, ([month, values]) => ({ month, ...values })),
     leadsByStatus,
     allTime: {
       totalLeads,

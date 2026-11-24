@@ -3,9 +3,14 @@
 import { useMemo, useState } from 'react';
 import { format } from 'date-fns';
 import {
+  ArrowUturnLeftIcon,
   CalendarIcon,
+  CheckCircleIcon,
+  ClipboardDocumentListIcon,
+  ClockIcon,
+  TruckIcon,
 } from '@heroicons/react/24/outline';
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { LeadsChart } from '@/components/dashboard/leads-chart';
 
 interface SummaryBucket { count: number; total: number }
@@ -20,13 +25,15 @@ interface OrderSummary {
 type SummaryPeriod = 'today' | 'week' | 'month' | 'firstHalf' | 'secondHalf';
 
 interface DashboardData {
-  sales: Array<{ date: string; revenue: number; orders: number }>;
+  monthlySales: Array<{ month: string; shipped: number; delivered: number; deliveredOrders: number }>;
   allTime: { totalLeads: number; convertedLeads: number; conversionRate: number };
   leadsByStatus: Array<{ status: string; count: number }>;
   orderSummaries: Record<SummaryPeriod, OrderSummary>;
 }
 
-type Range = 7 | 30 | 90;
+const SHIPPED_COLOR = '#3b63e0';
+const DELIVERED_COLOR = '#14a38b';
+const monthLabel = (month: string) => format(new Date(`${month}-01T00:00:00`), 'MMM yyyy');
 const money = (value: number) => `Rs. ${value.toLocaleString('en-LK', { maximumFractionDigits: 0 })}`;
 
 function greetingForHour(hour: number) {
@@ -36,14 +43,14 @@ function greetingForHour(hour: number) {
 }
 
 export function DashboardClient({ initialData, userName }: { initialData: DashboardData; userName?: string | null }) {
-  const [range, setRange] = useState<Range>(30);
   const [summaryPeriod, setSummaryPeriod] = useState<SummaryPeriod>('today');
   const [now] = useState(() => new Date());
-  const sales = useMemo(() => initialData.sales.slice(-range), [initialData.sales, range]);
+  const sales = initialData.monthlySales;
   const summary = useMemo(() => {
-    const revenue = sales.reduce((sum, item) => sum + item.revenue, 0);
-    const orders = sales.reduce((sum, item) => sum + item.orders, 0);
-    return { revenue, orders, average: orders ? revenue / orders : 0 };
+    const revenue = sales.reduce((sum, item) => sum + item.delivered, 0);
+    const orders = sales.reduce((sum, item) => sum + item.deliveredOrders, 0);
+    const shipped = sales.reduce((sum, item) => sum + item.shipped, 0);
+    return { revenue, orders, shipped, average: orders ? revenue / orders : 0 };
   }, [sales]);
   const firstName = userName?.trim().split(/\s+/)[0];
   const activeOrderSummary = initialData.orderSummaries[summaryPeriod];
@@ -54,12 +61,13 @@ export function DashboardClient({ initialData, userName }: { initialData: Dashbo
     { value: 'firstHalf', label: 'This Month 1st Half' },
     { value: 'secondHalf', label: 'This Month 2nd Half' },
   ];
-  const orderCards: Array<{ label: string; bucket: keyof OrderSummary; style: string }> = [
-    { label: 'Total Orders', bucket: 'total', style: 'bg-[#e10600] text-white border-[#e10600]' },
-    { label: 'Pending Orders', bucket: 'pending', style: 'bg-white text-slate-800 border-[#fecaca] border-l-[#e10600] dark:bg-slate-800 dark:text-slate-100 dark:border-slate-600 dark:border-l-red-500' },
-    { label: 'Shipped Orders', bucket: 'shipped', style: 'bg-[#fff5f5] text-slate-800 border-[#fecaca] border-l-[#e10600] dark:bg-[#202735] dark:text-slate-100 dark:border-slate-600 dark:border-l-red-500' },
-    { label: 'Returned', bucket: 'returned', style: 'bg-[#b80505] text-white border-[#b80505]' },
-    { label: 'Delivered', bucket: 'delivered', style: 'bg-[#fee2e2] text-slate-900 border-[#fecaca] border-l-[#b80505] dark:bg-red-950/35 dark:text-slate-100 dark:border-red-900/70 dark:border-l-red-500' },
+  // One accent per card so each status is recognisable at a glance.
+  const orderCards: Array<{ label: string; bucket: keyof OrderSummary; icon: typeof ClockIcon; accent: string; iconWrap: string; value: string }> = [
+    { label: 'Total Orders', bucket: 'total', icon: ClipboardDocumentListIcon, accent: 'border-t-indigo-500', iconWrap: 'bg-indigo-50 text-indigo-600 ring-indigo-100 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/25', value: 'text-indigo-600 dark:text-indigo-300' },
+    { label: 'Pending Orders', bucket: 'pending', icon: ClockIcon, accent: 'border-t-amber-500', iconWrap: 'bg-amber-50 text-amber-600 ring-amber-100 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/25', value: 'text-amber-600 dark:text-amber-300' },
+    { label: 'Shipped Orders', bucket: 'shipped', icon: TruckIcon, accent: 'border-t-blue-500', iconWrap: 'bg-blue-50 text-blue-600 ring-blue-100 dark:bg-blue-500/15 dark:text-blue-300 dark:ring-blue-500/25', value: 'text-blue-600 dark:text-blue-300' },
+    { label: 'Returned', bucket: 'returned', icon: ArrowUturnLeftIcon, accent: 'border-t-rose-500', iconWrap: 'bg-rose-50 text-rose-600 ring-rose-100 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/25', value: 'text-rose-600 dark:text-rose-300' },
+    { label: 'Delivered', bucket: 'delivered', icon: CheckCircleIcon, accent: 'border-t-teal-500', iconWrap: 'bg-teal-50 text-teal-600 ring-teal-100 dark:bg-teal-500/15 dark:text-teal-300 dark:ring-teal-500/25', value: 'text-teal-600 dark:text-teal-300' },
   ];
 
   return <main className="space-y-6 pb-8">
@@ -90,17 +98,17 @@ export function DashboardClient({ initialData, userName }: { initialData: Dashbo
         </div>
 
         <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
-          {orderCards.map(({ label, bucket, style }) => {
+          {orderCards.map(({ label, bucket, icon: Icon, accent, iconWrap, value }) => {
             const metric = activeOrderSummary[bucket];
-            return <article key={bucket} className="min-w-0">
-              <h2 className="mb-2 text-sm font-extrabold text-slate-700">{label}</h2>
-              <div className={`flex min-h-28 flex-col justify-center rounded-md border border-l-4 px-4 py-4 shadow-sm ${style}`}>
-                <p className="whitespace-nowrap text-lg font-medium leading-none tracking-tight tabular-nums 2xl:text-xl">
-                  {metric.count.toLocaleString('en-LK')} <span aria-hidden="true">|</span> Rs. {metric.total.toLocaleString('en-LK', { maximumFractionDigits: 0 })}
-                </p>
-                <div className="mt-3 flex items-center justify-between gap-3 text-sm font-bold">
-                  <span>Commission</span><span className="whitespace-nowrap tabular-nums"><span aria-hidden="true">|</span> Rs. 0</span>
-                </div>
+            return <article key={bucket} className={`flex min-w-0 flex-col rounded-lg border border-t-4 border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-800 ${accent}`}>
+              <div className="flex items-center gap-3">
+                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ring-4 ${iconWrap}`}><Icon className="h-5 w-5" aria-hidden="true" /></span>
+                <h2 className="min-w-0 text-sm font-extrabold text-slate-700 dark:text-slate-200">{label}</h2>
+              </div>
+              <p className={`mt-4 text-2xl font-extrabold leading-none tabular-nums ${value}`}>{metric.count.toLocaleString('en-LK')}</p>
+              <p className="mt-1.5 whitespace-nowrap text-sm font-semibold tabular-nums text-slate-600 dark:text-slate-300">{money(metric.total)}</p>
+              <div className="mt-3 flex items-center justify-between gap-3 border-t border-slate-100 pt-2.5 text-xs font-bold text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                <span>Commission</span><span className="whitespace-nowrap tabular-nums">Rs. 0</span>
               </div>
             </article>;
           })}
@@ -109,28 +117,32 @@ export function DashboardClient({ initialData, userName }: { initialData: Dashbo
     </section>
 
     <section className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
-      <div className="flex flex-col gap-4 border-b border-slate-200 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-        <div><h2 className="text-base font-bold text-slate-800">Sales performance</h2><p className="mt-0.5 text-xs text-slate-500">Delivered revenue and orders for the selected period.</p></div>
-        <div className="flex w-fit rounded-md border border-slate-300 p-0.5" aria-label="Sales date range">
-          {([7, 30, 90] as Range[]).map(value => <button key={value} type="button" onClick={() => setRange(value)} aria-pressed={range === value} className={`rounded px-3 py-1.5 text-xs font-bold transition-colors focus:outline-none focus:ring-2 focus:ring-[#e10600] ${range === value ? 'bg-[#e10600] text-white' : 'text-slate-500 hover:bg-[#fff5f5]'}`}>{value} days</button>)}
+      <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <div><h2 className="text-base font-bold text-slate-800">Monthly Sales</h2><p className="mt-0.5 text-xs text-slate-500">Shipped and delivered order value over the last 12 months.</p></div>
+        <div className="flex items-center gap-4 text-xs font-semibold text-slate-600">
+          <span className="flex items-center gap-1.5"><i className="h-3 w-3 rounded-sm" style={{ backgroundColor: SHIPPED_COLOR }} />Shipped value</span>
+          <span className="flex items-center gap-1.5"><i className="h-3 w-3 rounded-sm" style={{ backgroundColor: DELIVERED_COLOR }} />Delivered value</span>
         </div>
       </div>
       <div className="grid grid-cols-2 gap-px bg-slate-200 sm:grid-cols-4">
         {[['Delivered sales', money(summary.revenue)], ['Delivered orders', summary.orders.toLocaleString()], ['Average order', money(summary.average)], ['Lead conversion', `${initialData.allTime.conversionRate.toFixed(1)}%`]].map(([label, value]) => <div key={label} className="bg-slate-50 px-4 py-3 sm:px-6"><div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</div><div className="mt-1 text-lg font-extrabold tabular-nums text-slate-800">{value}</div></div>)}
       </div>
-      <div className="h-[310px] px-1 pb-4 pt-6 sm:h-[360px] sm:px-4">
-        {summary.orders === 0 ? <div className="flex h-full items-center justify-center px-6 text-center"><div><p className="text-sm font-bold text-slate-700">No delivered sales in this period</p><p className="mt-1 text-xs text-slate-500">Choose a longer range or check back after an order is delivered.</p></div></div> : <ResponsiveContainer width="100%" height="100%"><AreaChart data={sales} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
-          <defs><linearGradient id="salesRevenue" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#e10600" stopOpacity={0.32}/><stop offset="95%" stopColor="#e10600" stopOpacity={0.03}/></linearGradient><linearGradient id="salesOrders" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#334155" stopOpacity={0.2}/><stop offset="95%" stopColor="#334155" stopOpacity={0.02}/></linearGradient></defs>
-          <CartesianGrid vertical={false} stroke="#e2e8f0" strokeDasharray="3 3" />
-          <XAxis dataKey="date" axisLine={false} tickLine={false} minTickGap={28} tickMargin={10} fontSize={11} tick={{ fill: '#64748b' }} tickFormatter={(value) => format(new Date(`${value}T00:00:00`), 'MMM d')} />
-          <YAxis yAxisId="revenue" axisLine={false} tickLine={false} width={56} fontSize={11} tick={{ fill: '#64748b' }} tickFormatter={(value) => value >= 1000 ? `${Math.round(value / 1000)}k` : String(value)} />
-          <YAxis yAxisId="orders" orientation="right" axisLine={false} tickLine={false} width={28} allowDecimals={false} fontSize={11} tick={{ fill: '#64748b' }} />
-          <Tooltip cursor={{ stroke: '#94a3b8', strokeDasharray: '3 3' }} content={({ active, payload, label }) => active && payload?.length ? <div className="rounded-md border border-[#fecaca] bg-white px-3 py-2 text-xs shadow-lg"><div className="mb-1.5 font-bold text-slate-700">{format(new Date(`${label}T00:00:00`), 'EEEE, MMM d')}</div><div className="flex min-w-40 justify-between gap-5 text-[#b80505]"><span>Revenue</span><strong>{money(Number(payload.find(p => p.dataKey === 'revenue')?.value ?? 0))}</strong></div><div className="mt-1 flex justify-between gap-5 text-slate-700"><span>Orders</span><strong>{Number(payload.find(p => p.dataKey === 'orders')?.value ?? 0)}</strong></div></div> : null} />
-          <Area yAxisId="revenue" dataKey="revenue" name="Revenue" type="monotone" fill="url(#salesRevenue)" stroke="#e10600" strokeWidth={2} />
-          <Area yAxisId="orders" dataKey="orders" name="Orders" type="monotone" fill="url(#salesOrders)" stroke="#334155" strokeWidth={2} />
-        </AreaChart></ResponsiveContainer>}
-      </div>
-      <div className="flex items-center justify-center gap-5 border-t border-slate-100 py-3 text-xs font-semibold text-slate-600"><span className="flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-sm bg-[#e10600]" />Revenue</span><span className="flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-sm bg-slate-700" />Orders</span></div>
+      {summary.revenue === 0 && summary.shipped === 0
+        ? <div className="flex h-[320px] items-center justify-center px-6 text-center"><div><p className="text-sm font-bold text-slate-700">No shipped or delivered orders yet</p><p className="mt-1 text-xs text-slate-500">Monthly totals appear here once orders ship.</p></div></div>
+        : <div className="overflow-x-auto px-2 pb-3 pt-6 sm:px-4">
+          <div className="h-[340px] min-w-[960px] sm:h-[380px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={sales} margin={{ top: 8, right: 8, left: 8, bottom: 0 }} barGap={6} barCategoryGap="28%">
+                <CartesianGrid vertical={false} stroke="#e2e8f0" strokeDasharray="4 4" />
+                <XAxis dataKey="month" axisLine={{ stroke: '#cbd5e1' }} tickLine={false} tickMargin={10} fontSize={12} tick={{ fill: '#64748b' }} tickFormatter={monthLabel} />
+                <YAxis axisLine={false} tickLine={false} width={80} fontSize={12} tick={{ fill: '#64748b' }} tickFormatter={(value: number) => value.toLocaleString('en-LK')} />
+                <Tooltip cursor={{ fill: '#f1f5f9' }} content={({ active, payload, label }) => active && payload?.length ? <div className="rounded-md border border-slate-200 bg-white px-3 py-2 text-xs shadow-lg"><div className="mb-1.5 font-bold text-slate-700">{monthLabel(String(label))}</div><div className="flex min-w-48 justify-between gap-5" style={{ color: SHIPPED_COLOR }}><span>Shipped value</span><strong>{money(Number(payload.find(p => p.dataKey === 'shipped')?.value ?? 0))}</strong></div><div className="mt-1 flex justify-between gap-5" style={{ color: DELIVERED_COLOR }}><span>Delivered value</span><strong>{money(Number(payload.find(p => p.dataKey === 'delivered')?.value ?? 0))}</strong></div><div className="mt-1 flex justify-between gap-5 text-slate-600"><span>Delivered orders</span><strong>{Number(payload[0]?.payload?.deliveredOrders ?? 0).toLocaleString()}</strong></div></div> : null} />
+                <Bar dataKey="shipped" name="Shipped value" fill={SHIPPED_COLOR} radius={[4, 4, 0, 0]} maxBarSize={16} />
+                <Bar dataKey="delivered" name="Delivered value" fill={DELIVERED_COLOR} radius={[4, 4, 0, 0]} maxBarSize={16} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>}
     </section>
 
     <section className="rounded-lg border border-slate-200 bg-white shadow-sm">

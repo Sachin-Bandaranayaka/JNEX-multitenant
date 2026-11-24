@@ -80,8 +80,13 @@ function NavGroup({ icon, label, isExpanded, onToggle, links, pathname, onNaviga
                 <span className="min-w-0 flex-1 text-left whitespace-nowrap">{label}</span>
                 <ChevronLeftIcon className={`h-4 w-4 flex-shrink-0 text-[#50617e] transition-transform duration-200 dark:text-slate-400 ${isExpanded ? '-rotate-90' : ''}`} />
             </button>
-            {isExpanded && (
-                <div className="my-1 overflow-hidden rounded-md bg-[#e9ecf1] py-1 dark:bg-slate-900/70">
+            {/* Always rendered so it can animate; grid rows 0fr <-> 1fr animates to the content's natural height. */}
+            <div
+                aria-hidden={!isExpanded}
+                className={`grid transition-[grid-template-rows,opacity] duration-300 ease-in-out motion-reduce:transition-none ${isExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
+            >
+                <div className="min-h-0 overflow-hidden">
+                <div className="my-1 rounded-md bg-[#e9ecf1] py-1 dark:bg-slate-900/70">
                     {links.map((link) => {
                         const linkActive = pathname === link.href;
                         return (
@@ -89,6 +94,7 @@ function NavGroup({ icon, label, isExpanded, onToggle, links, pathname, onNaviga
                                 key={link.href}
                                 href={link.href}
                                 onClick={onNavigate}
+                                tabIndex={isExpanded ? undefined : -1}
                                 className={`block pl-[44px] pr-3 py-2 text-[13px] font-semibold transition-colors ${linkActive
                                     ? 'bg-[#d9dee7] text-[#40516e] dark:bg-slate-700 dark:text-white'
                                     : 'text-[#687791] hover:bg-[#dfe4eb] hover:text-[#40516e] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
@@ -106,7 +112,8 @@ function NavGroup({ icon, label, isExpanded, onToggle, links, pathname, onNaviga
                         );
                     })}
                 </div>
-            )}
+                </div>
+            </div>
         </div>
     );
 }

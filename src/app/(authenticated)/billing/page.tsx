@@ -198,9 +198,9 @@ export default async function BillingPage({ searchParams: query }: { searchParam
                 <div className="mt-1 text-sm text-muted-foreground">
                   credits
                   {wallet && wallet.shipmentsRemaining != null &&
-                    ` · about ${wallet.shipmentsRemaining.toLocaleString('en-LK')} more order${
+                    ` · about ${wallet.shipmentsRemaining.toLocaleString('en-LK')} more unit${
                       wallet.shipmentsRemaining === 1 ? '' : 's'
-                    }`}
+                    } to ship`}
                 </div>
               </div>
 
@@ -215,7 +215,7 @@ export default async function BillingPage({ searchParams: query }: { searchParam
               </div>
 
             </div>
-            <p className="text-sm text-muted-foreground">Credits are reserved when you ship, charged on delivery, and returned if an order does not deliver.</p>
+            <p className="text-sm text-muted-foreground">Credits are charged per unit — an order of 2 units uses 2 units&apos; worth. They are reserved when you ship, charged on delivery, and returned if an order does not deliver.</p>
             {!creditPrice && <p className="text-sm text-muted-foreground">Credit purchases are unavailable until a credit price is set. Contact your administrator.</p>}
 
             {topUps.length > 0 && (

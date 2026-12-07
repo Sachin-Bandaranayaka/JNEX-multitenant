@@ -54,6 +54,8 @@ export interface AccrueInput {
   orderId: string;
   orderTotal: number;
   deliveredAt: Date;
+  /** Units in the order; prepaid tenants are charged per unit. Defaults to 1. */
+  units?: number;
 }
 
 export type AccrualResult =
@@ -97,6 +99,7 @@ export async function accrueDeliveryCharge(tx: Tx, input: AccrueInput): Promise<
     rate: toRateInput(rate),
     orderTotal: input.orderTotal,
     periodSequence,
+    units: input.units ?? 1,
   });
 
   const charge = await tx.deliveryCharge.create({

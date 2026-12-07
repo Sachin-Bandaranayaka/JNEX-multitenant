@@ -14,6 +14,28 @@ describe('computeFee — flat per order', () => {
   });
 });
 
+describe('computeFee — per unit', () => {
+  it('charges flat and tiered fees once per unit', () => {
+    expect(computeFee({ rate: { feeModel: 'FLAT_PER_ORDER', flatAmount: 75 }, orderTotal: 3000, periodSequence: 1, units: 2 })).toBe(150);
+    const tiered = { feeModel: 'TIERED_BY_VOLUME' as const, tiers: [{ upTo: 100, amount: 60 }, { upTo: null, amount: 50 }] };
+    expect(computeFee({ rate: tiered, orderTotal: 1000, periodSequence: 1, units: 3 })).toBe(180);
+  });
+
+  it('applies min and max to each unit, not to the whole order', () => {
+    const rate = { feeModel: 'FLAT_PER_ORDER' as const, flatAmount: 10, minFee: 25 };
+    expect(computeFee({ rate, orderTotal: 0, periodSequence: 1, units: 2 })).toBe(50);
+  });
+
+  it('leaves percentage fees alone, since they already scale with the total', () => {
+    const rate = { feeModel: 'PERCENT_OF_ORDER' as const, percentRate: 0.025 };
+    expect(computeFee({ rate, orderTotal: 4000, periodSequence: 1, units: 2 })).toBe(100);
+  });
+
+  it('rejects a non-positive unit count', () => {
+    expect(() => computeFee({ rate: { feeModel: 'FLAT_PER_ORDER', flatAmount: 75 }, orderTotal: 0, periodSequence: 1, units: 0 })).toThrow();
+  });
+});
+
 describe('computeFee — percentage of order', () => {
   const rate = { feeModel: 'PERCENT_OF_ORDER' as const, percentRate: 0.025 };
 

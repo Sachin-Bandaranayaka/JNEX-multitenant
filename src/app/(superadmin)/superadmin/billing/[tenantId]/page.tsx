@@ -136,7 +136,7 @@ export default async function TenantBillingPage({ params }: { params: Promise<{ 
               tone={wallet.spendable > 0 ? 'default' : 'bad'}
               hint={
                 wallet.shipmentsRemaining != null
-                  ? `about ${wallet.shipmentsRemaining.toLocaleString()} more orders`
+                  ? `about ${wallet.shipmentsRemaining.toLocaleString()} more units`
                   : undefined
               }
             />

@@ -1,7 +1,7 @@
 import { BillingMode, OrderStatus, ShippingProvider } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { accrueDeliveryCharge, reverseDeliveryCharge } from '@/lib/billing/charges';
-import { captureForDelivery, holdForShipment, refundCapture, releaseHold } from '@/lib/billing/credits';
+import { captureForDelivery, holdForShipment, refundCapture, releaseHold, unitsOf } from '@/lib/billing/credits';
 
 const TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   PENDING: [OrderStatus.CONFIRMED, OrderStatus.SHIPPED, OrderStatus.CANCELLED],
@@ -63,6 +63,7 @@ export async function transitionOrder(input: TransitionOrderInput) {
         tenantId: input.tenantId,
         orderId: order.id,
         orderTotal: order.total,
+        quantity: order.quantity,
         at,
         billingMode,
         allowOverdraft: input.enforceCredit === false,
@@ -97,9 +98,14 @@ export async function transitionOrder(input: TransitionOrderInput) {
 
     const restoresStock = input.to === OrderStatus.RETURNED || input.to === OrderStatus.CANCELLED;
     if (restoresStock) {
-      await tx.product.update({
+      // The whole order comes back, every unit of it. The history row is taken
+      // from the row the increment actually produced: `order.product.stock` was
+      // read before this transaction's other work and can be stale by now, which
+      // made the stock history disagree with the on-hand figure.
+      const restocked = await tx.product.update({
         where: { id: order.productId },
         data: { stock: { increment: order.quantity } },
+        select: { stock: true },
       });
       await tx.stockAdjustment.create({
         data: {
@@ -107,8 +113,8 @@ export async function transitionOrder(input: TransitionOrderInput) {
           userId: input.userId,
           tenantId: input.tenantId,
           quantity: order.quantity,
-          previousStock: order.product.stock,
-          newStock: order.product.stock + order.quantity,
+          previousStock: restocked.stock - order.quantity,
+          newStock: restocked.stock,
           reason: input.description ?? `${input.to}: order ${order.id}${input.source ? ` (${input.source})` : ''}`,
         },
       });
@@ -139,6 +145,9 @@ export async function transitionOrder(input: TransitionOrderInput) {
         orderId: order.id,
         orderTotal: order.total,
         deliveredAt: at,
+        // Prepaid credit is charged per unit. Monthly (postpaid) invoices keep
+        // their per-order fee until that is decided separately.
+        units: billingMode === BillingMode.PREPAID ? unitsOf(order.quantity) : 1,
       });
       // Settles the ship-time hold against the real fee and marks the charge
       // PAID, so a prepaid tenant is never invoiced for money already taken

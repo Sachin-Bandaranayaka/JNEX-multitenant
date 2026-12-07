@@ -32,6 +32,12 @@ export interface ComputeFeeInput {
   orderTotal: number;
   /** 1-based position of this delivery within the tenant's billing month. */
   periodSequence: number;
+  /**
+   * Units in the order. Flat and tiered fees are charged once per unit, with
+   * any min/max applied to the per-unit fee. A percentage fee already scales
+   * with the order total, so it ignores this. Defaults to 1.
+   */
+  units?: number;
 }
 
 /** Round half-up to 2 decimal places. Amounts here are always non-negative. */
@@ -107,13 +113,16 @@ export function validateRate(rate: FeeRateInput): string[] {
 }
 
 /** The fee owed to the platform for one delivered order, in the rate's currency. */
-export function computeFee({ rate, orderTotal, periodSequence }: ComputeFeeInput): number {
+export function computeFee({ rate, orderTotal, periodSequence, units = 1 }: ComputeFeeInput): number {
   const problems = validateRate(rate);
   if (problems.length > 0) {
     throw new Error(`Fee rate is not usable: ${problems.join(' ')}`);
   }
   if (!Number.isInteger(periodSequence) || periodSequence < 1) {
     throw new Error(`periodSequence must be a positive integer, got ${periodSequence}`);
+  }
+  if (!Number.isInteger(units) || units < 1) {
+    throw new Error(`units must be a positive integer, got ${units}`);
   }
 
   let amount: number;
@@ -144,7 +153,8 @@ export function computeFee({ rate, orderTotal, periodSequence }: ComputeFeeInput
   if (rate.minFee != null) amount = Math.max(amount, rate.minFee);
   if (rate.maxFee != null) amount = Math.min(amount, rate.maxFee);
 
-  return roundMoney(amount);
+  if (rate.feeModel === 'PERCENT_OF_ORDER' || units === 1) return roundMoney(amount);
+  return roundMoney(roundMoney(amount) * units);
 }
 
 /** Coerces stored JSON tiers back into typed tiers, tolerating hand-edited rows. */

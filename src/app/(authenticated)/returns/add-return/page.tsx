@@ -41,7 +41,8 @@ export default function AddReturnPage() {
       if (!res.ok) throw new Error(data.error || 'Return failed');
       setRecent(prev => [{ ...match, status: 'RETURNED' }, ...prev]); playSuccessSound();
       const credits = Number(data.creditsReturned) || 0;
-      toast.success(`Order #${match.number} added to returns`, { description: credits > 0 ? `${credits} credit${credits === 1 ? '' : 's'} returned to your balance` : 'No credit was reserved for this order, so none was returned' });
+      const units = `${match.quantity} unit${match.quantity === 1 ? '' : 's'} back in stock`;
+      toast.success(`Order #${match.number} added to returns`, { description: `${units} · ` + (credits > 0 ? `${credits} credit${credits === 1 ? '' : 's'} returned to your balance` : 'no credit was reserved for this order, so none was returned') });
       window.dispatchEvent(new Event('jnex:billing-updated')); reset();
     } catch (error) { playErrorSound(); toast.error(error instanceof Error ? error.message : 'Return failed'); }
     finally { setLoading(false); }

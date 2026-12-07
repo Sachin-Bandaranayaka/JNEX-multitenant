@@ -54,7 +54,7 @@ export async function shipBatch(input: ShipBatchInput): Promise<ShipBatchResult>
   const orderIds = [...new Set(input.orderIds)];
   const orders = await prisma.order.findMany({
     where: { tenantId, id: { in: orderIds } },
-    select: { id: true, number: true, orderCode: true, status: true, total: true, codAmount: true, customerName: true, customerAddress: true, customerPhone: true, customerSecondPhone: true, shippingLocationProvider: true, shippingCityId: true, shippingProvider: true, shippedAt: true, trackingNumber: true, shipmentBatchItem: { select: { id: true, batchId: true, batch: { select: { createdAt: true } } } } },
+    select: { id: true, number: true, orderCode: true, status: true, total: true, quantity: true, codAmount: true, customerName: true, customerAddress: true, customerPhone: true, customerSecondPhone: true, shippingLocationProvider: true, shippingCityId: true, shippingProvider: true, shippedAt: true, trackingNumber: true, shipmentBatchItem: { select: { id: true, batchId: true, batch: { select: { createdAt: true } } } } },
   });
   if (orders.length !== orderIds.length) return { ok: false, status: 404, error: 'Some selected orders are unavailable.' };
 
@@ -95,7 +95,7 @@ export async function shipBatch(input: ShipBatchInput): Promise<ShipBatchResult>
     return { ok: false, status: 400, error: 'Enter a tracking number for every selected order.' };
   }
 
-  const plan = await planBulkShipment(tenantId, [...resume, ...fresh].map(order => ({ orderId: order.id, orderTotal: order.total })));
+  const plan = await planBulkShipment(tenantId, [...resume, ...fresh].map(order => ({ orderId: order.id, orderTotal: order.total, quantity: order.quantity })));
   const allowed = new Set(plan.allowed);
   for (const item of plan.blocked) fail(byId.get(item.orderId)!, `Insufficient credit; needs ${item.required} credits.`);
   resume = resume.filter(order => allowed.has(order.id));

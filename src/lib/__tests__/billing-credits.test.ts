@@ -198,6 +198,22 @@ describe('holdForShipment', () => {
     expect(await getHeldCredits(tx, TENANT)).toBe(1);
   });
 
+  it('reserves one fee per unit for a multi-unit order', async () => {
+    const tx = makeTx({ flatFee: 75, unitPrice: 75 });
+    await fund(tx, 100);
+
+    const result = await holdForShipment(tx, {
+      tenantId: TENANT,
+      orderId: 'order-1',
+      orderTotal: 3000,
+      quantity: 2,
+      at: new Date(),
+    });
+
+    expect(result).toEqual({ held: true, credits: 2, balance: 98 });
+    expect(await getHeldCredits(tx, TENANT)).toBe(2);
+  });
+
   it('refuses to ship a tenant past their floor', async () => {
     const tx = makeTx({ flatFee: 75, unitPrice: 75 });
     // Exactly enough for one order, and one order already reserved.

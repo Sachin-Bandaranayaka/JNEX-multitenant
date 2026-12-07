@@ -73,7 +73,7 @@ export async function POST(request: Request) {
     // Checked before the courier is called, not after. The hold inside
     // transitionOrder is the binding one, but reaching it with an empty wallet
     // would mean a waybill was already bought for a shipment we then refuse.
-    const credit = await checkCanShip(prisma, { tenantId, orderTotal: order.total });
+    const credit = await checkCanShip(prisma, { tenantId, orderTotal: order.total, quantity: order.quantity });
     if (!credit.ok) {
       return NextResponse.json(
         {

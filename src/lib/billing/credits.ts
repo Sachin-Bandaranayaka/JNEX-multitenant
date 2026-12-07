@@ -115,7 +115,7 @@ export interface WalletSummary {
   spendable: number;
   unitPrice: number | null;
   currency: string;
-  /** Roughly how many more orders can ship, if a fee is configured. */
+  /** Roughly how many more units can ship, if a fee is configured. Credit is charged per unit. */
   shipmentsRemaining: number | null;
 }
 
@@ -135,13 +135,13 @@ export async function getWalletSummary(tenantId: string, at: Date = new Date()):
   const floor = shipFloor(tenant);
   let shipmentsRemaining: number | null = null;
   if (price && rate) {
-    const perOrder = feeToCredits(
+    const perUnit = feeToCredits(
       computeFee({ rate: toRateInput(rate), orderTotal: 0, periodSequence: 1 }),
       Number(price.unitPrice),
     );
     // Percentage pricing has no fixed per-order cost, so no honest estimate
     // exists — better to show nothing than a number that is wrong per order.
-    if (perOrder > 0) shipmentsRemaining = Math.floor((available - floor) / perOrder);
+    if (perUnit > 0) shipmentsRemaining = Math.max(0, Math.floor((available - floor) / perUnit));
   }
 
   return {
@@ -210,8 +210,16 @@ export type PostResult = {
  * balance so reads stay cheap. Nothing else in the codebase should create a
  * CreditTransaction directly.
  */
+/**
+ * Serialises ledger work for one tenant until the transaction ends. Re-entrant
+ * within a transaction, so a caller may take it before `postCreditTx` does.
+ */
+async function lockLedger(tx: Tx, tenantId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'credit-ledger:' + tenantId}))`;
+}
+
 export async function postCreditTx(tx: Tx, input: PostInput): Promise<PostResult> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'credit-ledger:' + input.tenantId}))`;
+  await lockLedger(tx, input.tenantId);
 
   const existing = await tx.creditTransaction.findUnique({
     where: { idempotencyKey: input.idempotencyKey },
@@ -266,7 +274,7 @@ export type QuoteResult =
  */
 export async function quoteShipment(
   tx: Tx,
-  input: { tenantId: string; orderTotal: number; at: Date; billingMode?: BillingMode },
+  input: { tenantId: string; orderTotal: number; at: Date; billingMode?: BillingMode; units?: number },
 ): Promise<QuoteResult> {
   const billingMode =
     input.billingMode ??
@@ -290,7 +298,8 @@ export async function quoteShipment(
       where: { tenantId: input.tenantId, periodKey: periodKeyFor(input.at) },
     })) + 1;
 
-  const fee = computeFee({ rate: toRateInput(rate), orderTotal: input.orderTotal, periodSequence });
+  // Credit is charged per unit: an order of two units costs two units' fee.
+  const fee = computeFee({ rate: toRateInput(rate), orderTotal: input.orderTotal, periodSequence, units: unitsOf(input.units) });
   const unitPrice = Number(price.unitPrice);
 
   return {
@@ -301,6 +310,11 @@ export async function quoteShipment(
     currency: price.currency,
     creditPriceId: price.id,
   };
+}
+
+/** An order's quantity as a billable unit count; anything unusable counts as one. */
+export function unitsOf(quantity: number | null | undefined): number {
+  return Number.isInteger(quantity) && (quantity as number) > 0 ? (quantity as number) : 1;
 }
 
 export interface ShipCheck {
@@ -322,7 +336,7 @@ export interface ShipCheck {
  */
 export async function checkCanShip(
   tx: Tx,
-  input: { tenantId: string; orderTotal: number; at?: Date },
+  input: { tenantId: string; orderTotal: number; quantity?: number; at?: Date },
 ): Promise<ShipCheck> {
   const at = input.at ?? new Date();
   const tenant = await tx.tenant.findUniqueOrThrow({
@@ -345,6 +359,7 @@ export async function checkCanShip(
   const quote = await quoteShipment(tx, {
     tenantId: input.tenantId,
     orderTotal: input.orderTotal,
+    units: input.quantity,
     at,
     billingMode: tenant.billingMode,
   });
@@ -387,6 +402,8 @@ export async function holdForShipment(
     tenantId: string;
     orderId: string;
     orderTotal: number;
+    /** Units in the order; the hold is the per-unit fee times this. */
+    quantity?: number;
     at: Date;
     billingMode?: BillingMode;
     /**
@@ -399,9 +416,14 @@ export async function holdForShipment(
     allowOverdraft?: boolean;
   },
 ): Promise<HoldResult> {
-  const quote = await quoteShipment(tx, input);
+  const quote = await quoteShipment(tx, { ...input, units: input.quantity });
   if (!quote.billable) return { held: false, reason: quote.reason };
   if (quote.credits <= 0) return { held: false, reason: 'no-rate' };
+
+  // Lock before reading the balance. Checked outside the lock, two shipments
+  // sent at the same moment both saw the same balance, both passed, and
+  // together took the wallet below the floor the check exists to protect.
+  await lockLedger(tx, input.tenantId);
 
   const existing = await tx.creditTransaction.findUnique({
     where: { idempotencyKey: `hold:${input.orderId}` },
@@ -656,7 +678,7 @@ export interface BulkShipmentPlan {
  */
 export async function planBulkShipment(
   tenantId: string,
-  orders: Array<{ orderId: string; orderTotal: number }>,
+  orders: Array<{ orderId: string; orderTotal: number; quantity?: number }>,
   at: Date = new Date(),
 ): Promise<BulkShipmentPlan> {
   const tenant = await prisma.tenant.findUniqueOrThrow({
@@ -685,6 +707,7 @@ export async function planBulkShipment(
     const quote = await quoteShipment(prisma, {
       tenantId,
       orderTotal: order.orderTotal,
+      units: order.quantity,
       at,
       billingMode: tenant.billingMode,
     });

@@ -3,7 +3,8 @@
 export interface CreateOrderData {
     leadId: string;
     userId: string;
-    quantity: number;
+    /** Units ordered. Omit to use the quantity saved on the lead. */
+    quantity?: number;
     tenantId: string;
     shippingLocation?: {
       provider: 'TRANS_EXPRESS';

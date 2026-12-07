@@ -11,7 +11,9 @@ export const dynamic = 'force-dynamic';
 
 const CreateOrderSchema = z.object({
   leadId: z.string().uuid(),
-  quantity: z.number().int().positive().default(1),
+  // Omitted when confirming straight from the lead list; the lead's own
+  // quantity is used then.
+  quantity: z.number().int().positive().optional(),
   forceCreate: z.boolean().optional().default(false),
   shippingLocation: z.object({
     provider: z.literal('TRANS_EXPRESS'),

@@ -5,6 +5,7 @@ import { authOptions } from '@/lib/auth';
 import { z } from 'zod';
 import { LeadStatus, OrderStatus, Prisma } from '@prisma/client';
 import { claimOrderCode } from '@/lib/order-code';
+import { leadQuantity } from '@/lib/orders';
 
 // Force dynamic rendering for this route
 export const dynamic = 'force-dynamic';
@@ -13,7 +14,7 @@ const orderSchema = z.object({
     leadId: z.string().uuid(),
     productId: z.string().uuid(),
     userId: z.string().uuid(),
-    quantity: z.number().int().positive().default(1),
+    quantity: z.number().int().positive().optional(),
 });
 
 // Function to generate a formatted order ID
@@ -154,6 +155,13 @@ export async function POST(request: Request) {
                 );
             }
 
+            // The order is always for the lead's product, so that is the product
+            // whose stock moves — a different productId in the body used to take
+            // stock from one product while the order (and its return) pointed at
+            // another. Quantity falls back to what was recorded on the lead.
+            const productId = lead.product.id;
+            const quantity = validatedData.quantity ?? leadQuantity(csvData);
+
             // The order is assigned to (and the stock adjustment is attributed
             // to) validatedData.userId. Verify that user belongs to the caller's
             // tenant so an order can't be linked to another tenant's user.
@@ -176,12 +184,12 @@ export async function POST(request: Request) {
                 console.log('Generated orderId:', orderId);
 
                 const product = await tx.product.findFirst({
-                    where: { id: validatedData.productId, tenantId: session.user.tenantId },
+                    where: { id: productId, tenantId: session.user.tenantId },
                     select: { price: true }
                 });
                 console.log('Product lookup result:', {
                     found: !!product,
-                    productId: validatedData.productId,
+                    productId: productId,
                     price: product?.price
                 });
 
@@ -190,7 +198,7 @@ export async function POST(request: Request) {
                 }
 
                 // Calculate total
-                const total = product.price * validatedData.quantity;
+                const total = product.price * quantity;
 
                 // Create order
                 const orderCode = await claimOrderCode(tx, session.user.tenantId);
@@ -198,7 +206,7 @@ export async function POST(request: Request) {
                     id: orderId,
                     orderCode,
                     status: OrderStatus.PENDING,
-                    quantity: validatedData.quantity,
+                    quantity: quantity,
                     total: total,
                     unitPrice: product.price, deliveryFee: 0, prepaidAmount: 0, codAmount: total,
                     discount: 0,
@@ -255,7 +263,7 @@ export async function POST(request: Request) {
 
                 // Adjust product stock based on order quantity
                 const currentProduct = await tx.product.findFirst({
-                    where: { id: validatedData.productId, tenantId: session.user.tenantId }
+                    where: { id: productId, tenantId: session.user.tenantId }
                 });
 
                 if (!currentProduct) {
@@ -263,19 +271,19 @@ export async function POST(request: Request) {
                 }
 
                 // Calculate new stock level
-                const newStock = currentProduct.stock - validatedData.quantity;
+                const newStock = currentProduct.stock - quantity;
 
                 // Update product stock
                 const reserved = await tx.product.updateMany({
-                    where: { id: validatedData.productId, tenantId: session.user.tenantId, stock: { gte: validatedData.quantity } },
-                    data: { stock: { decrement: validatedData.quantity } }
+                    where: { id: productId, tenantId: session.user.tenantId, stock: { gte: quantity } },
+                    data: { stock: { decrement: quantity } }
                 });
                 if (reserved.count !== 1) throw new Error('Insufficient stock to create this order.');
 
                 // Record stock adjustment
                 await tx.stockAdjustment.create({
                     data: {
-                        quantity: -validatedData.quantity,
+                        quantity: -quantity,
                         reason: `Order: ${orderId}`,
                         previousStock: currentProduct.stock,
                         newStock: newStock,
@@ -283,7 +291,7 @@ export async function POST(request: Request) {
                             connect: { id: session.user.tenantId },
                         },
                         product: {
-                            connect: { id: validatedData.productId },
+                            connect: { id: productId },
                         },
                         adjustedBy: {
                             connect: { id: validatedData.userId },

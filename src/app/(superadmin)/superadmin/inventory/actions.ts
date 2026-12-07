@@ -103,7 +103,16 @@ async function applyStockMovement(input: {
       throw new StockControlError(`Only ${product.stock} unit(s) in stock — that movement would push it negative.`);
     }
 
-    await tx.product.update({ where: { id: product.id }, data: { stock: newStock } });
+    // Compare-and-set. The advisory lock only serialises owner movements; an
+    // order being placed or returned changes stock without it, and writing an
+    // absolute figure here silently erased that change.
+    const written = await tx.product.updateMany({
+      where: { id: product.id, tenantId: input.tenantId, stock: product.stock },
+      data: { stock: { increment: delta } },
+    });
+    if (written.count !== 1) {
+      throw new StockControlError('Stock changed while this was being saved (an order was probably placed or returned). Check the new figure and try again.');
+    }
 
     await tx.stockAdjustment.create({
       data: {

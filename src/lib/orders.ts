@@ -9,6 +9,12 @@ import { claimOrderCode } from '@/lib/order-code';
 
 const sendOrderConfirmationEmail = typeof window === 'undefined' ? require('./email').sendOrderConfirmationEmail : null;
 
+/** The unit count saved on a lead, or 1 when the lead never recorded one. */
+export function leadQuantity(csvData: unknown): number {
+  const raw = Number((csvData as { quantity?: unknown } | null)?.quantity);
+  return Number.isInteger(raw) && raw > 0 ? raw : 1;
+}
+
 export async function createOrderFromLead(data: CreateOrderData) {
   const prisma = getScopedPrismaClient(data.tenantId);
 
@@ -38,6 +44,10 @@ export async function createOrderFromLead(data: CreateOrderData) {
     if (!csvData.name || !csvData.phone || !csvData.address) {
       throw new Error('Missing required customer information in lead data');
     }
+    // The quantity the customer asked for lives on the lead. Confirming from
+    // the lead list sends no quantity, and defaulting that to 1 left a lead for
+    // two units with an order (and a stock deduction) for one.
+    const quantity = data.quantity ?? leadQuantity(csvData);
 
     orderResult = await unscopedPrisma.$transaction(async (tx) => {
       const date = new Date();
@@ -55,7 +65,7 @@ export async function createOrderFromLead(data: CreateOrderData) {
       // --- End of FIX ---
 
       const discount = (lead.csvData as any).discount || 0;
-      const total = (lead.product.price * data.quantity) - discount;
+      const total = (lead.product.price * quantity) - discount;
       const orderCode = await claimOrderCode(tx, data.tenantId);
 
       const order = await tx.order.create({
@@ -67,7 +77,7 @@ export async function createOrderFromLead(data: CreateOrderData) {
           product: { connect: { id: lead.product.id } },
           assignedTo: { connect: { id: data.userId } },
           status: OrderStatus.CONFIRMED,
-          quantity: data.quantity,
+          quantity: quantity,
           total: total,
           unitPrice: lead.product.price, deliveryFee: 0, prepaidAmount: 0, codAmount: total,
           discount: discount,
@@ -110,20 +120,20 @@ export async function createOrderFromLead(data: CreateOrderData) {
       if (!currentProduct) throw new Error('Product not found when adjusting stock');
 
       const stockUpdate = await tx.product.updateMany({
-        where: { id: lead.product.id, tenantId: data.tenantId, stock: { gte: data.quantity } },
-        data: { stock: { decrement: data.quantity } },
+        where: { id: lead.product.id, tenantId: data.tenantId, stock: { gte: quantity } },
+        data: { stock: { decrement: quantity } },
       });
       if (stockUpdate.count !== 1) {
         throw new Error(`Insufficient stock. Only ${currentProduct.stock} unit(s) available.`);
       }
-      const newStock = currentProduct.stock - data.quantity;
+      const newStock = currentProduct.stock - quantity;
 
       await tx.stockAdjustment.create({
         data: {
           tenant: { connect: { id: data.tenantId } },
           product: { connect: { id: lead.product.id } },
           adjustedBy: { connect: { id: data.userId } },
-          quantity: -data.quantity,
+          quantity: -quantity,
           reason: `Order: ${orderId}`,
           previousStock: currentProduct.stock,
           newStock: newStock,

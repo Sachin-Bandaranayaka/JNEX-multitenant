@@ -160,6 +160,7 @@ export async function PATCH(
             address: data.customerAddress,
             ...(data.customerEmail !== undefined ? { email: data.customerEmail } : {}),
             ...(editedProductCode ? { product_code: editedProductCode } : {}),
+            ...(pricing ? { quantity: pricing.quantity } : {}),
             notes: data.notes || '',
             city: data.shippingLocation?.cityName ?? data.customerCity ?? order.customerCity,
           },

@@ -12,6 +12,8 @@ interface Product {
 
 interface Order {
     id: string;
+    // Short per-tenant order ID (e.g. "DC-1622"), the one customers and couriers quote.
+    orderCode?: string | null;
     createdAt: Date;
     customerName: string;
     customerPhone: string;
@@ -73,6 +75,7 @@ export function Invoice({
                         <p>Tel: {businessPhone || 'Your Phone'}</p>
                     </div>
                     <div className={`${isMultiPrint ? 'text-[5.5pt]' : 'text-[7pt]'} leading-tight mt-1`}>
+                        {order.orderCode && <p className="font-bold">Order ID: {order.orderCode}</p>}
                         <p>Invoice #: {invoiceNumber}</p>
                     </div>
                 </div>

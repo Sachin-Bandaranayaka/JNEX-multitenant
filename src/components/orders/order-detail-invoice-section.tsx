@@ -13,6 +13,7 @@ interface Product {
 
 interface Order {
   id: string;
+  orderCode?: string | null;
   createdAt: Date;
   customerName: string;
   customerPhone: string;

@@ -49,7 +49,7 @@ export default async function EditTenantPage({ params }: { params: Promise<{ ten
         </form>
       </Card>
 
-      <Card title="Order numbers" description="Short order code sent to couriers as the order no., e.g. DC-1622">
+      <Card title="Order numbers" description="Short order ID printed on invoices and sent to couriers as the order no., e.g. DC-1622">
         <form action={updateOrderCodeWithId} className="max-w-xl space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
@@ -64,7 +64,7 @@ export default async function EditTenantPage({ params }: { params: Promise<{ ten
           <p className="text-xs text-slate-500">
             {tenant.orderCodePrefix
               ? <>The next order will be <span className="font-semibold text-slate-700">{tenant.orderCodePrefix}-{tenant.orderCodeNextNumber}</span>.</>
-              : <>Leave the prefix empty to keep the courier order prefix format below.</>}
+              : <>Leave the prefix empty to use the invoice prefix (or OD) from the next order on.</>}
           </p>
           <div className="flex items-center justify-end border-t border-slate-200 pt-4">
             <button type="submit" className={saBtnDark}>Save order numbers</button>

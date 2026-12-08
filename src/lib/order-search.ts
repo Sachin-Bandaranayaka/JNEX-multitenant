@@ -10,6 +10,7 @@ export function orderSearchConditions(input: string): Prisma.OrderWhereInput[] {
     { customerName: { contains: query, mode: 'insensitive' } },
     { customerPhone: { contains: query, mode: 'insensitive' } },
     { customerSecondPhone: { contains: query, mode: 'insensitive' } },
+    { orderCode: { contains: query, mode: 'insensitive' } },
     { id: { contains: query, mode: 'insensitive' } },
     { trackingNumber: { contains: query, mode: 'insensitive' } },
   ];

@@ -772,7 +772,7 @@ export function OrdersClient({ initialOrders, user, tenantConfig }: OrdersClient
                         <td className="px-2 py-2.5 border-r border-b border-slate-200 align-middle">
                           <Link href={`/orders/${order.id}`}>
                             <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-bold ${config?.badgeColor ?? 'bg-gray-500 text-white'}`}>
-                              {order.number || order.id.slice(0, 8)}
+                              {order.orderCode || order.number || order.id.slice(0, 8)}
                             </span>
                           </Link>
                         </td>

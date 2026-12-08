@@ -96,7 +96,7 @@ export default async function OrderDetailsPage({ params, searchParams }: OrderDe
                                 {isFulfillmentFlow ? 'Work queue' : 'Back to Pending Orders'}
                             </Link>
                             <span>/</span>
-                            <span>Order #{order.number}</span>
+                            <span>{order.orderCode ? `Order ${order.orderCode}` : `Order #${order.number}`}</span>
                             {order.lead && (
                                 <>
                                     <span>/</span>
@@ -106,7 +106,7 @@ export default async function OrderDetailsPage({ params, searchParams }: OrderDe
                                 </>
                             )}
                         </div>
-                        <h1 className="text-3xl font-bold text-foreground tracking-tight">Order #{order.number}</h1>
+                        <h1 className="text-3xl font-bold text-foreground tracking-tight">{order.orderCode ? `Order ${order.orderCode}` : `Order #${order.number}`}</h1>
                     </div>
                     <div className="flex items-center gap-3">
                         <OrderStatusBadge status={order.status} />

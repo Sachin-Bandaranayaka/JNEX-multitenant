@@ -129,17 +129,33 @@ export async function POST(request: Request) {
 
       await prisma.$transaction([
         ...leads.map((lead, index) => {
+          const deliveryNote = lead.notes?.trim() || null;
+          const assigneeId = assigneeIds[index % assigneeIds.length];
           const csvData = { 
             ...lead, 
             name: lead.customer_name,
             secondPhone: lead.second_phone || '',
             second_phone: lead.second_phone || '',
+            notes: deliveryNote ?? '',
           };
           return prisma.lead.create({
             data: {
               csvData: csvData as unknown as Prisma.JsonObject,
+              notes: deliveryNote,
+              ...(deliveryNote
+                ? {
+                    leadNotes: {
+                      create: {
+                        tenantId,
+                        authorId: session.user.id,
+                        type: 'DELIVERY',
+                        content: deliveryNote,
+                      },
+                    },
+                  }
+                : {}),
               status: 'PENDING',
-              assignedTo: { connect: { id: assigneeIds[index % assigneeIds.length] } },
+              assignedTo: { connect: { id: assigneeId } },
               tenant: { connect: { id: tenantId } },
               product: {
                 connect: {

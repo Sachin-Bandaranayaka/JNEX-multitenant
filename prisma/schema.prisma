@@ -39,6 +39,11 @@ enum LeadReminderStatus {
   CANCELLED
 }
 
+enum LeadNoteType {
+  INTERNAL
+  DELIVERY
+}
+
 enum OrderStatus {
   PENDING
   CONFIRMED
@@ -110,6 +115,7 @@ model Tenant {
   royalExpressTrackingDetails RoyalExpressTrackingDetail[]
   notifications               Notification[]
   leadReminders               LeadReminder[]
+  leadNotes                   LeadNote[]
 
   // Store relations
   storePurchases StorePurchase[]
@@ -169,6 +175,7 @@ model User {
   assignedLeadReminders  LeadReminder[]      @relation("LeadReminderAssignee")
   createdLeadReminders   LeadReminder[]      @relation("LeadReminderCreator")
   completedLeadReminders LeadReminder[]      @relation("LeadReminderCompleter")
+  authoredLeadNotes      LeadNote[]          @relation("LeadNoteAuthor")
 
   // Store relations
   cart           Cart?
@@ -274,8 +281,10 @@ model Lead {
   userId          String?
   order           Order?
   reminders       LeadReminder[]
+  leadNotes       LeadNote[]
   callAttempts    Int            @default(0)
   notes           String?
+  internalNotes   String?
   reminderDate    DateTime?
   reminderNote    String?
   createdAt       DateTime       @default(now())
@@ -315,6 +324,23 @@ model LeadReminder {
   @@index([tenantId, status, remindAt])
   @@index([assignedUserId, status, remindAt])
   @@index([leadId, status])
+}
+
+model LeadNote {
+  id        String       @id @default(uuid())
+  content   String
+  type      LeadNoteType @default(INTERNAL)
+  createdAt DateTime     @default(now())
+
+  leadId   String
+  lead     Lead   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  authorId String?
+  author   User?  @relation("LeadNoteAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, leadId, createdAt])
+  @@index([leadId, createdAt])
 }
 
 model Order {

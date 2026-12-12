@@ -1,11 +1,13 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { signOut } from 'next-auth/react';
 import { Tenant } from '@prisma/client';
+import { toast } from 'sonner';
+import { playReminderSound } from '@/lib/sounds';
 import {
     ChartPieIcon,
     ShoppingCartIcon,
@@ -66,6 +68,7 @@ function NavGroup({ icon, label, isExpanded, onToggle, links, pathname, onNaviga
     pathname: string;
     onNavigate?: () => void;
 }) {
+    const groupBadge = links.reduce((total, link) => total + (link.badge || 0), 0);
     return (
         <div className="mx-2">
             <button
@@ -78,6 +81,11 @@ function NavGroup({ icon, label, isExpanded, onToggle, links, pathname, onNaviga
             >
                 <span className="flex-shrink-0">{icon}</span>
                 <span className="min-w-0 flex-1 text-left whitespace-nowrap">{label}</span>
+                {!isExpanded && groupBadge > 0 && (
+                    <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                        {groupBadge > 99 ? '99+' : groupBadge}
+                    </span>
+                )}
                 <ChevronLeftIcon className={`h-4 w-4 flex-shrink-0 text-[#50617e] transition-transform duration-200 dark:text-slate-400 ${isExpanded ? '-rotate-90' : ''}`} />
             </button>
             {/* Always rendered so it can animate; grid rows 0fr <-> 1fr animates to the content's natural height. */}
@@ -120,6 +128,7 @@ function NavGroup({ icon, label, isExpanded, onToggle, links, pathname, onNaviga
 
 export function Sidebar({ isOpen, setIsOpen, isMobile, tenant, userRole, userName, userPermissions }: SidebarProps) {
     const pathname = usePathname();
+    const router = useRouter();
     const closeMobileSidebar = () => { if (isMobile) setIsOpen(false); };
     const has = (perm: string) => userRole === 'ADMIN' || userPermissions.includes(perm);
 
@@ -135,6 +144,7 @@ export function Sidebar({ isOpen, setIsOpen, isMobile, tenant, userRole, userNam
 
     const [expandedGroup, setExpandedGroup] = useState<string | null>(() => getActiveGroup(pathname));
     const [dueReminderCount, setDueReminderCount] = useState(0);
+    const previousDueCountRef = useRef<number | null>(null);
 
     useEffect(() => {
         setExpandedGroup(getActiveGroup(pathname));
@@ -148,7 +158,28 @@ export function Sidebar({ isOpen, setIsOpen, isMobile, tenant, userRole, userNam
                 const response = await fetch('/api/lead-reminders/due-count', { cache: 'no-store' });
                 if (!response.ok) return;
                 const data = await response.json();
-                if (active) setDueReminderCount(Number(data.count) || 0);
+                const nextCount = Number(data.count) || 0;
+                if (!active) return;
+                setDueReminderCount(nextCount);
+                if (
+                    previousDueCountRef.current !== null &&
+                    nextCount > previousDueCountRef.current &&
+                    !pathname.startsWith('/leads/remind-leads')
+                ) {
+                    const newlyDue = nextCount - previousDueCountRef.current;
+                    playReminderSound();
+                    toast.info(
+                        `${newlyDue} lead callback${newlyDue === 1 ? ' is' : 's are'} now due`,
+                        {
+                            description: `${nextCount} total due in your callback queue.`,
+                            action: {
+                                label: 'Open Queue',
+                                onClick: () => router.push('/leads/remind-leads?tab=due'),
+                            },
+                        },
+                    );
+                }
+                previousDueCountRef.current = nextCount;
             } catch {
                 // Navigation remains usable if the count cannot be refreshed.
             }
@@ -159,7 +190,7 @@ export function Sidebar({ isOpen, setIsOpen, isMobile, tenant, userRole, userNam
             active = false;
             window.clearInterval(interval);
         };
-    }, [pathname, userRole, userPermissions]);
+    }, [pathname, router, userRole, userPermissions]);
 
     const handleToggleGroup = (label: string) => {
         setExpandedGroup(prev => prev === label ? null : label);

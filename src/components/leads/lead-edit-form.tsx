@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { z } from 'zod';
+import { extractDeliveryNote } from '@/lib/lead-notes';
 import {
     UserIcon,
     PhoneIcon,
@@ -16,6 +17,7 @@ import {
     CurrencyDollarIcon,
     BellAlertIcon,
     CalendarDaysIcon,
+    ShieldCheckIcon,
 } from '@heroicons/react/24/outline';
 
 interface Product {
@@ -41,7 +43,9 @@ export interface Lead {
     };
     productCode: string;
     product: Product;
-    reminderDate?: string | null;
+    notes?: string | null;
+    internalNotes?: string | null;
+    reminderDate?: string | Date | null;
     reminderNote?: string | null;
 }
 
@@ -62,6 +66,7 @@ const leadSchema = z.object({
     city: z.string().optional().default(""),
     source: z.string().optional().default(""),
     notes: z.string().optional(),
+    internalNote: z.string().max(2000).optional(),
     productCode: z.string().min(1, 'Product is required'),
     quantity: z.number().int().positive().default(1),
     discount: z.number().min(0).default(0),
@@ -71,10 +76,19 @@ const leadSchema = z.object({
 
 type LeadFormData = z.infer<typeof leadSchema>;
 
+const pad2 = (n: number) => String(n).padStart(2, '0');
+function toDateTimeLocalInput(value?: string | Date | null) {
+    if (!value) return '';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
 export function LeadEditForm({ lead, products, onSuccess, onCancel, isModal = false }: LeadEditFormProps) {
     const router = useRouter();
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const initialReminderLocal = toDateTimeLocalInput(lead.reminderDate);
     const [formData, setFormData] = useState<LeadFormData>({
         name: lead.csvData.name || '',
         phone: lead.csvData.phone || '',
@@ -83,11 +97,12 @@ export function LeadEditForm({ lead, products, onSuccess, onCancel, isModal = fa
         address: lead.csvData.address || '',
         city: lead.csvData.city || '',
         source: lead.csvData.source || '',
-        notes: lead.csvData.notes || '',
+        notes: extractDeliveryNote(lead),
+        internalNote: '',
         productCode: lead.productCode || '',
         quantity: lead.csvData.quantity || 1,
         discount: lead.csvData.discount || 0,
-        reminderDate: lead.reminderDate ? new Date(lead.reminderDate).toISOString().split('T')[0] : '',
+        reminderDate: initialReminderLocal,
         reminderNote: lead.reminderNote || '',
     });
 
@@ -99,6 +114,18 @@ export function LeadEditForm({ lead, products, onSuccess, onCancel, isModal = fa
         try {
             // Validate form data
             const validatedData = leadSchema.parse(formData);
+
+            const reminderInputChanged =
+                (validatedData.reminderDate || '') !== initialReminderLocal ||
+                (validatedData.reminderNote || '') !== (lead.reminderNote || '');
+
+            if (
+                reminderInputChanged &&
+                validatedData.reminderDate &&
+                new Date(validatedData.reminderDate).getTime() <= Date.now()
+            ) {
+                throw new Error('Reminder date and time must be in the future.');
+            }
 
             // Send request to update lead
             const response = await fetch(`/api/leads/${lead.id}`, {
@@ -120,8 +147,19 @@ export function LeadEditForm({ lead, products, onSuccess, onCancel, isModal = fa
                         discount: validatedData.discount,
                     },
                     productCode: validatedData.productCode,
-                    reminderDate: validatedData.reminderDate ? new Date(validatedData.reminderDate).toISOString() : null,
-                    reminderNote: validatedData.reminderNote || null,
+                    ...(validatedData.internalNote?.trim()
+                        ? { internalNote: validatedData.internalNote.trim() }
+                        : {}),
+                    ...(reminderInputChanged
+                        ? {
+                              reminderDate: validatedData.reminderDate
+                                  ? new Date(validatedData.reminderDate).toISOString()
+                                  : null,
+                              reminderNote: validatedData.reminderDate
+                                  ? validatedData.reminderNote || null
+                                  : null,
+                          }
+                        : {}),
                 }),
             });
 
@@ -334,35 +372,71 @@ export function LeadEditForm({ lead, products, onSuccess, onCancel, isModal = fa
                     </div>
                 </div>
 
-                {/* Notes */}
+                {/* Delivery / Invoice Notes */}
                 <div className="sm:col-span-2">
-                    <label htmlFor="notes" className="block text-sm font-medium text-muted-foreground mb-2">
-                        Notes (Optional)
+                    <label htmlFor="notes" className="block text-sm font-medium text-muted-foreground mb-1">
+                        Delivery / Invoice Note (Optional)
                     </label>
+                    <p className="text-xs text-amber-600 dark:text-amber-400 mb-2">
+                        Prints on the customer invoice and courier label. Keep internal team comments in the field below.
+                    </p>
                     <div className="relative">
                         <DocumentTextIcon className="absolute left-3 top-3 w-4 h-4 text-muted-foreground" />
                         <textarea
                             id="notes"
                             value={formData.notes || ''}
                             onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                            rows={3}
+                            rows={2}
+                            placeholder="Delivery landmarks or special courier instructions…"
                             className="block w-full pl-9 rounded-lg border-input bg-background text-foreground shadow-sm focus:border-primary focus:ring-primary sm:text-sm py-2.5 resize-none"
                         />
                     </div>
                 </div>
 
-                {/* Reminder Date */}
-                <div>
-                    <label htmlFor="reminderDate" className="block text-sm font-medium text-muted-foreground mb-2">
-                        Reminder Date
+                {/* New Internal Call Note */}
+                <div className="sm:col-span-2">
+                    <label htmlFor="internalNote" className="block text-sm font-medium text-muted-foreground mb-1">
+                        Log Internal Call Note (Staff Only — Optional)
                     </label>
+                    <p className="text-xs text-muted-foreground mb-2">
+                        Appends a timestamped entry to the Internal Call Log and never prints on customer invoices.
+                    </p>
+                    <div className="relative">
+                        <ShieldCheckIcon className="absolute left-3 top-3 w-4 h-4 text-indigo-500" />
+                        <textarea
+                            id="internalNote"
+                            value={formData.internalNote || ''}
+                            onChange={(e) => setFormData({ ...formData, internalNote: e.target.value })}
+                            rows={2}
+                            placeholder="Add private call outcome or follow-up context…"
+                            className="block w-full pl-9 rounded-lg border-input bg-background text-foreground shadow-sm focus:border-primary focus:ring-primary sm:text-sm py-2.5 resize-none"
+                        />
+                    </div>
+                </div>
+
+                {/* Reminder Date & Time */}
+                <div>
+                    <div className="mb-2 flex items-center justify-between">
+                        <label htmlFor="reminderDate" className="block text-sm font-medium text-muted-foreground">
+                            Reminder Date &amp; Time
+                        </label>
+                        {formData.reminderDate && (
+                            <button
+                                type="button"
+                                onClick={() => setFormData({ ...formData, reminderDate: '', reminderNote: '' })}
+                                className="text-xs font-medium text-destructive hover:underline"
+                            >
+                                Clear reminder
+                            </button>
+                        )}
+                    </div>
                     <div className="relative">
                         <CalendarDaysIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                         <input
-                            type="date"
+                            type="datetime-local"
                             id="reminderDate"
                             value={formData.reminderDate || ''}
-                            onChange={(e) => setFormData({ ...formData, reminderDate: e.target.value || null })}
+                            onChange={(e) => setFormData({ ...formData, reminderDate: e.target.value || '' })}
                             className="block w-full pl-9 rounded-lg border-input bg-background text-foreground shadow-sm focus:border-primary focus:ring-primary sm:text-sm py-2.5"
                         />
                     </div>

@@ -1,9 +1,11 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
 import { format } from 'date-fns';
 import {
   ArrowUturnLeftIcon,
+  BellAlertIcon,
   CalendarIcon,
   CheckCircleIcon,
   ClipboardDocumentListIcon,
@@ -29,6 +31,7 @@ interface DashboardData {
   allTime: { totalLeads: number; convertedLeads: number; conversionRate: number };
   leadsByStatus: Array<{ status: string; count: number }>;
   orderSummaries: Record<SummaryPeriod, OrderSummary>;
+  reminders?: { dueNow: number; laterToday: number; upcoming: number } | null;
 }
 
 const SHIPPED_COLOR = '#3b63e0';
@@ -78,6 +81,92 @@ export function DashboardClient({ initialData, userName }: { initialData: Dashbo
       </div>
       <div className="flex items-center gap-2 text-sm font-semibold text-slate-600"><CalendarIcon className="h-4 w-4 text-[#e10600]" />{format(now, 'EEEE, MMMM d')}</div>
     </header>
+
+    {initialData.reminders && (
+      <section
+        aria-label="Follow-up callbacks"
+        className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:p-5 dark:border-slate-700 dark:bg-slate-800"
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2.5">
+            <span
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                initialData.reminders.dueNow > 0
+                  ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                  : 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+              }`}
+            >
+              <BellAlertIcon className="h-5 w-5" />
+            </span>
+            <div>
+              <h2 className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                Follow-up Callback Queue
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Scheduled lead reminders waiting for follow-up calls.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/leads/remind-leads"
+            className="inline-flex items-center justify-center rounded-md bg-slate-900 px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600"
+          >
+            Open Callback Queue →
+          </Link>
+        </div>
+
+        <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <Link
+            href="/leads/remind-leads?tab=due"
+            className={`flex items-center justify-between rounded-lg border px-3.5 py-2.5 transition-colors ${
+              initialData.reminders.dueNow > 0
+                ? 'border-red-200 bg-red-50/80 text-red-950 hover:bg-red-100/80 dark:border-red-900/70 dark:bg-red-950/40 dark:text-red-100'
+                : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-200'
+            }`}
+          >
+            <div>
+              <span className="block text-[11px] font-bold uppercase tracking-wide opacity-80">
+                Due Now / Overdue
+              </span>
+              <span className="text-xs opacity-75">Needs immediate callback</span>
+            </div>
+            <strong className="text-2xl font-extrabold tabular-nums">
+              {initialData.reminders.dueNow.toLocaleString('en-LK')}
+            </strong>
+          </Link>
+
+          <Link
+            href="/leads/remind-leads?tab=today"
+            className="flex items-center justify-between rounded-lg border border-amber-200/80 bg-amber-50/60 px-3.5 py-2.5 text-amber-950 transition-colors hover:bg-amber-100/70 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100"
+          >
+            <div>
+              <span className="block text-[11px] font-bold uppercase tracking-wide opacity-80">
+                Later Today
+              </span>
+              <span className="text-xs opacity-75">Scheduled before midnight</span>
+            </div>
+            <strong className="text-2xl font-extrabold tabular-nums">
+              {initialData.reminders.laterToday.toLocaleString('en-LK')}
+            </strong>
+          </Link>
+
+          <Link
+            href="/leads/remind-leads?tab=upcoming"
+            className="flex items-center justify-between rounded-lg border border-blue-200/80 bg-blue-50/60 px-3.5 py-2.5 text-blue-950 transition-colors hover:bg-blue-100/70 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-100"
+          >
+            <div>
+              <span className="block text-[11px] font-bold uppercase tracking-wide opacity-80">
+                Upcoming
+              </span>
+              <span className="text-xs opacity-75">Tomorrow and beyond</span>
+            </div>
+            <strong className="text-2xl font-extrabold tabular-nums">
+              {initialData.reminders.upcoming.toLocaleString('en-LK')}
+            </strong>
+          </Link>
+        </div>
+      </section>
+    )}
 
     <section aria-label="Order summary" className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
       <div className="space-y-3">

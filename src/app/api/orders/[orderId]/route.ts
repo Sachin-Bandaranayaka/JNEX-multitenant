@@ -145,11 +145,13 @@ export async function PATCH(
       });
 
       const leadCsvData = order.lead.csvData as Record<string, unknown>;
+      const nextDeliveryNote = data.notes || null;
       await tx.lead.update({
         where: { id: order.lead.id },
         data: {
           ...(editedProductCode ? { productCode: editedProductCode } : {}),
           ...(data.assignedUserId ? { userId: data.assignedUserId } : {}),
+          notes: nextDeliveryNote,
           csvData: {
             ...leadCsvData,
             name: data.customerName,
@@ -166,6 +168,18 @@ export async function PATCH(
           },
         },
       });
+
+      if ((order.notes || null) !== nextDeliveryNote && tx.leadNote) {
+        await tx.leadNote.create({
+          data: {
+            tenantId,
+            leadId: order.lead.id,
+            authorId: session.user.id,
+            type: 'DELIVERY',
+            content: nextDeliveryNote || 'Cleared delivery / invoice note',
+          },
+        });
+      }
 
       if (data.assignedUserId) await tx.leadReminder.updateMany({ where: { tenantId, leadId: order.lead.id, status: 'PENDING' }, data: { assignedUserId: data.assignedUserId } });
 

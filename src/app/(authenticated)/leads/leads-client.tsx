@@ -3,15 +3,18 @@
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { format } from 'date-fns';
+import { format, isToday } from 'date-fns';
 import { LeadActions } from '@/components/leads/lead-actions';
 import { DataExport } from '@/components/leads/data-export';
 import { AssignLeadsDialog } from '@/components/leads/assign-leads-dialog';
+import { LeadNotesModal } from '@/components/leads/lead-notes-modal';
+import { LeadReminderModal } from '@/components/leads/lead-reminder-modal';
 import { FaIcon } from '@/components/leads/fa-icons';
+import { extractDeliveryNote, extractInternalNote } from '@/lib/lead-notes';
 import type { LeadWithDetails } from './page';
 import { User } from 'next-auth';
 import { toast } from 'sonner';
-import { BellAlertIcon } from '@heroicons/react/24/outline';
+import { BellAlertIcon, ClockIcon } from '@heroicons/react/24/outline';
 
 // Status palette from docs/LEAD_PAGE_DESIGN_SPEC.md. `cls` tints the row and
 // draws its 3px left stripe (see `.ll-page .st-*` in globals.css); `dot` is the
@@ -52,16 +55,48 @@ function CardField({ label, value }: { label: string; value: string }) {
   );
 }
 
-function NoteLink({ lead }: { lead: LeadWithDetails }) {
+function NoteButton({
+  lead,
+  onOpen,
+}: {
+  lead: LeadWithDetails;
+  onOpen: (lead: LeadWithDetails) => void;
+}) {
+  const deliveryNote = extractDeliveryNote(lead);
+  const internalNote = extractInternalNote(lead);
+  const noteCount = lead._count?.leadNotes ?? 0;
+  const hasInternal = Boolean(internalNote);
+  const hasDelivery = Boolean(deliveryNote);
+  const hasAny = hasInternal || hasDelivery || noteCount > 0;
+
+  const tooltipParts: string[] = [];
+  if (internalNote) tooltipParts.push(`Internal: ${internalNote}`);
+  if (deliveryNote) tooltipParts.push(`Invoice: ${deliveryNote}`);
+  const tooltip = tooltipParts.length > 0 ? tooltipParts.join('\n') : 'Click to view or add notes';
+
   return (
-    <Link href={`/leads/${lead.id}`} title={lead.notes || 'No note'} aria-label={lead.notes ? `Note: ${lead.notes}` : `Open lead ${lead.number}`} className={`ll-icon-link${lead.notes ? ' has-note' : ''}`}>
+    <button
+      type="button"
+      onClick={() => onOpen(lead)}
+      title={tooltip}
+      aria-label={hasAny ? `Notes for lead ${lead.number}` : `Add note for lead ${lead.number}`}
+      className={`ll-icon-link${hasInternal ? ' has-internal-note' : hasDelivery ? ' has-note' : ''}`}
+    >
       <FaIcon name="file" />
-    </Link>
+      {hasAny && (
+        <span
+          aria-hidden="true"
+          className={`absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-1 ring-white dark:ring-slate-900 ${
+            hasInternal ? 'bg-indigo-600' : 'bg-amber-500'
+          }`}
+        />
+      )}
+    </button>
   );
 }
 
 export function LeadsClient({
-  initialLeads, user, searchParams, tenantConfig, totalCount, currentPage, pageSize, filterStaff,
+  initialLeads, user, searchParams, tenantConfig, totalCount, currentPage, pageSize, filterStaff, reminderSummary,
 }: {
   initialLeads: LeadWithDetails[];
   filterStaff: { id: string; name: string | null }[];
@@ -71,6 +106,10 @@ export function LeadsClient({
     fardaExpressClientId?: string; fardaExpressApiKey?: string;
     transExpressApiKey?: string; transExpressOrderPrefix?: string;
     royalExpressApiKey?: string; royalExpressOrderPrefix?: string;
+  };
+  reminderSummary?: {
+    dueNow: number;
+    laterToday: number;
   };
   totalCount: number;
   currentPage: number;
@@ -85,6 +124,8 @@ export function LeadsClient({
   // permission -- the endpoint enforces the same rule.
   const canAssign = user.role === 'ADMIN';
   const [assigningIds, setAssigningIds] = useState<string[] | null>(null);
+  const [bulkReminderIds, setBulkReminderIds] = useState<string[] | null>(null);
+  const [notesModalLead, setNotesModalLead] = useState<LeadWithDetails | null>(null);
 
   const handleLeadStatusChange = async (leadId: string, newStatus: string) => {
     try {
@@ -113,6 +154,7 @@ export function LeadsClient({
 
   // Filter bar state — initialized from URL search params
   const [statusFilter, setStatusFilter] = useState((searchParams.status as string) || 'ANY');
+  const [followUpFilter, setFollowUpFilter] = useState(typeof searchParams.followUp === 'string' ? searchParams.followUp : '');
   const [startDate, setStartDate] = useState((searchParams.startDate as string) || '');
   const [endDate, setEndDate] = useState((searchParams.endDate as string) || '');
   const [staffFilter, setStaffFilter] = useState(typeof searchParams.staff === 'string' ? searchParams.staff : '');
@@ -136,10 +178,11 @@ export function LeadsClient({
   useEffect(() => {
     setTableSearch((searchParams.tableSearch as string) || '');
     setStatusFilter((searchParams.status as string) || 'ANY');
+    setFollowUpFilter(typeof searchParams.followUp === 'string' ? searchParams.followUp : '');
     setStartDate((searchParams.startDate as string) || '');
     setEndDate((searchParams.endDate as string) || '');
     setStaffFilter(typeof searchParams.staff === 'string' ? searchParams.staff : '');
-  }, [searchParams.tableSearch, searchParams.status, searchParams.startDate, searchParams.endDate, searchParams.staff]);
+  }, [searchParams.tableSearch, searchParams.status, searchParams.followUp, searchParams.startDate, searchParams.endDate, searchParams.staff]);
 
   const totalPages = Math.ceil(totalCount / pageSize);
 
@@ -149,6 +192,7 @@ export function LeadsClient({
     const params = new URLSearchParams();
     const base: Record<string, string | number | null | undefined> = {
       staff: staffFilter,
+      followUp: followUpFilter,
       query: typeof searchParams.query === 'string' ? searchParams.query : undefined,
       status: statusFilter,
       startDate,
@@ -253,6 +297,7 @@ export function LeadsClient({
 
   const resetFilters = () => {
     setStatusFilter('ANY');
+    setFollowUpFilter('');
     setStartDate('');
     setEndDate('');
     setStaffFilter('');
@@ -268,17 +313,25 @@ export function LeadsClient({
   };
 
   const hasActiveCustomFilters =
-    statusFilter !== 'ANY' || Boolean(startDate) || Boolean(endDate) || Boolean(staffFilter);
+    statusFilter !== 'ANY' || Boolean(followUpFilter) || Boolean(startDate) || Boolean(endDate) || Boolean(staffFilter);
 
-  // Client-side table search filter
+  // Client-side table search filter (includes delivery, internal, and reminder notes)
   const displayedLeads = tableSearch
     ? leads.filter((lead) => {
         const csv = lead.csvData as any;
         const s = tableSearch.toLowerCase();
+        const deliveryNote = extractDeliveryNote(lead).toLowerCase();
+        const internalNote = extractInternalNote(lead).toLowerCase();
+        const reminderNote = (lead.reminderNote || lead.reminders?.[0]?.note || '').toLowerCase();
         return (csv.name || '').toLowerCase().includes(s) ||
           (csv.phone || '').toLowerCase().includes(s) ||
+          (csv.secondPhone || '').toLowerCase().includes(s) ||
           (csv.address || '').toLowerCase().includes(s) ||
           lead.product.name.toLowerCase().includes(s) ||
+          lead.product.code.toLowerCase().includes(s) ||
+          deliveryNote.includes(s) ||
+          internalNote.includes(s) ||
+          reminderNote.includes(s) ||
           String(lead.number).includes(s);
       })
     : leads;
@@ -321,7 +374,7 @@ export function LeadsClient({
     refreshLeads();
   };
 
-  // Export data prep
+  // Export data prep (includes separated Delivery Note, Internal Note, and Next Reminder)
   const exportColumns = [
     { key: 'number', label: '#' },
     { key: 'name', label: 'Customer Name' },
@@ -330,56 +383,96 @@ export function LeadsClient({
     { key: 'product', label: 'Product Code' },
     { key: 'staff', label: 'Staff' },
     { key: 'status', label: 'Status' },
+    { key: 'deliveryNote', label: 'Delivery Note' },
+    { key: 'internalNote', label: 'Internal Note' },
+    { key: 'reminder', label: 'Next Reminder' },
     { key: 'date', label: 'Lead Date' },
   ];
   const exportData = displayedLeads.map((l) => {
     const csv = l.csvData as any;
+    const activeRem = l.reminders?.[0];
     return {
       number: l.number, name: csv.name || '', phone: csv.phone || '',
       address: `${csv.address || ''}${csv.city ? ', ' + csv.city : ''}`,
       product: l.product.code || l.product.name, staff: l.assignedTo?.name || '',
       status: STATUS_CONFIG[l.status as keyof typeof STATUS_CONFIG]?.label || l.status,
+      deliveryNote: extractDeliveryNote(l),
+      internalNote: extractInternalNote(l),
+      reminder: activeRem
+        ? `${format(new Date(activeRem.remindAt), 'yyyy-MM-dd HH:mm')}${activeRem.note ? ` (${activeRem.note})` : ''}`
+        : '',
       date: format(new Date(l.createdAt), 'yyyy-MM-dd HH:mm'),
     };
   });
 
-  // Reminder alerts
+  // Global tenant/user-scoped reminder counts (falls back to current page if omitted)
   const now = new Date();
-  const overdueReminders = leads.filter((l) => {
-    if (!l.reminderDate) return false;
-    const rd = new Date(l.reminderDate);
-    return rd < now && rd.toDateString() !== now.toDateString() && (l.status === 'PENDING' || l.status === 'NO_ANSWER');
-  });
-  const todayReminders = leads.filter((l) => {
-    if (!l.reminderDate) return false;
-    return new Date(l.reminderDate).toDateString() === now.toDateString() && (l.status === 'PENDING' || l.status === 'NO_ANSWER');
-  });
+  const dueNowCount = reminderSummary
+    ? reminderSummary.dueNow
+    : leads.filter((l) => {
+        const rem = l.reminders?.[0]?.remindAt ?? l.reminderDate;
+        return Boolean(rem && new Date(rem).getTime() <= now.getTime() && (l.status === 'PENDING' || l.status === 'NO_ANSWER'));
+      }).length;
+  const laterTodayCount = reminderSummary
+    ? reminderSummary.laterToday
+    : leads.filter((l) => {
+        const rem = l.reminders?.[0]?.remindAt ?? l.reminderDate;
+        if (!rem) return false;
+        const rd = new Date(rem);
+        return rd.getTime() > now.getTime() && isToday(rd) && (l.status === 'PENDING' || l.status === 'NO_ANSWER');
+      }).length;
 
   return (
     <div className="space-y-4 py-2">
-      {/* Reminder Alerts */}
-      {overdueReminders.length > 0 && (
-        <div className="flex items-center gap-3 p-4 rounded-xl bg-red-500 text-white shadow-lg animate-pulse">
-          <BellAlertIcon className="h-6 w-6 flex-shrink-0" />
-          <div>
-            <p className="font-bold text-base">🔴 {overdueReminders.length} Overdue Reminder{overdueReminders.length > 1 ? 's' : ''}!</p>
-            <p className="text-sm text-red-100">You have leads with overdue follow-up reminders. Check the Remind Leads page.</p>
-          </div>
-          <Link href="/leads/remind-leads" className="ml-auto px-4 py-1.5 bg-white text-red-600 rounded-lg text-sm font-bold hover:bg-red-50 transition-colors whitespace-nowrap">
-            View All
-          </Link>
-        </div>
-      )}
-      {todayReminders.length > 0 && (
-        <div className="flex items-center gap-3 p-4 rounded-xl bg-orange-500 text-white shadow-lg">
-          <BellAlertIcon className="h-6 w-6 flex-shrink-0" />
-          <div>
-            <p className="font-bold text-base">🔔 {todayReminders.length} Reminder{todayReminders.length > 1 ? 's' : ''} for Today!</p>
-            <p className="text-sm text-orange-100">Follow up on these leads today.</p>
-          </div>
-          <Link href="/leads/remind-leads" className="ml-auto px-4 py-1.5 bg-white text-orange-600 rounded-lg text-sm font-bold hover:bg-orange-50 transition-colors whitespace-nowrap">
-            View All
-          </Link>
+      {/* Reminder Alerts — accurate across the entire queue */}
+      {(dueNowCount > 0 || laterTodayCount > 0) && (
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          {dueNowCount > 0 && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/90 px-4 py-3 text-red-950 shadow-sm dark:border-red-900/70 dark:bg-red-950/40 dark:text-red-100">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-red-600 text-white shadow-sm">
+                  <BellAlertIcon className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold">
+                    {dueNowCount} Callback{dueNowCount === 1 ? '' : 's'} Due Now
+                  </p>
+                  <p className="truncate text-xs text-red-800/90 dark:text-red-200/80">
+                    Overdue or ready for immediate follow-up across your queue.
+                  </p>
+                </div>
+              </div>
+              <Link
+                href="/leads/remind-leads?tab=due"
+                className="shrink-0 rounded-lg bg-red-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-red-700"
+              >
+                Work Queue →
+              </Link>
+            </div>
+          )}
+          {laterTodayCount > 0 && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-amber-950 shadow-sm dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-100">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-500 text-white shadow-sm">
+                  <ClockIcon className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold">
+                    {laterTodayCount} Scheduled Later Today
+                  </p>
+                  <p className="truncate text-xs text-amber-800/90 dark:text-amber-200/80">
+                    Upcoming callbacks scheduled before midnight today.
+                  </p>
+                </div>
+              </div>
+              <Link
+                href="/leads/remind-leads?tab=today"
+                className="shrink-0 rounded-lg border border-amber-300 bg-white px-3.5 py-1.5 text-xs font-bold text-amber-900 transition-colors hover:bg-amber-100 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200"
+              >
+                View Today
+              </Link>
+            </div>
+          )}
         </div>
       )}
 
@@ -398,11 +491,28 @@ export function LeadsClient({
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pb-2">
             <label className="flex items-center gap-3">
               <span className="ll-label">Status</span>
-              <select value={statusFilter} onChange={(e) => handleStatusChip(e.target.value as StatusKey | 'ANY')} className="ll-input min-w-[150px]">
+              <select value={statusFilter} onChange={(e) => handleStatusChip(e.target.value as StatusKey | 'ANY')} className="ll-input min-w-[140px]">
                 <option value="ANY">Any</option>
                 {(Object.entries(STATUS_CONFIG) as [StatusKey, typeof STATUS_CONFIG[StatusKey]][]).map(([key, cfg]) => (
                   <option key={key} value={key}>{cfg.label}</option>
                 ))}
+              </select>
+            </label>
+            <label className="flex items-center gap-3">
+              <span className="ll-label">Follow-up</span>
+              <select
+                value={followUpFilter}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setFollowUpFilter(next);
+                  navigate({ followUp: next || null });
+                }}
+                className="ll-input min-w-[165px]"
+              >
+                <option value="">All leads</option>
+                <option value="DUE_REMINDER">Due / Overdue reminders</option>
+                <option value="HAS_REMINDER">Scheduled reminders</option>
+                <option value="HAS_NOTES">Has notes / call log</option>
               </select>
             </label>
             {user.role !== 'TEAM_MEMBER' && (
@@ -479,8 +589,8 @@ export function LeadsClient({
                   <div className="ll-menu" role="menu">
                     {!someSelected && <p className="px-2.5 pb-1.5 pt-1 text-[11.5px] text-[#8a94a3]">Tick leads in the Action column first.</p>}
                     {canAssign && <button type="button" role="menuitem" disabled={!someSelected} onClick={() => { setActionMenuOpen(false); setAssigningIds(selectedIds); }}>Reassign</button>}
-                    <button type="button" role="menuitem" disabled={!someSelected} onClick={() => { setActionMenuOpen(false); handleBulkDelete(); }}>Delete</button>
-                    <button type="button" role="menuitem" disabled={!someSelected} onClick={() => { setActionMenuOpen(false); toast.info('Reschedule feature coming soon'); }}>Reschedule</button>
+                    {canEdit && <button type="button" role="menuitem" disabled={!someSelected} onClick={() => { setActionMenuOpen(false); setBulkReminderIds(selectedIds); }}>Schedule / Reschedule</button>}
+                    {canDelete && <button type="button" role="menuitem" disabled={!someSelected} onClick={() => { setActionMenuOpen(false); handleBulkDelete(); }}>Delete</button>}
                   </div>
                 )}
               </div>
@@ -535,7 +645,48 @@ export function LeadsClient({
                         <td className="min-w-[160px]">{address || '—'}</td>
                         <td><ContactIcons phone={csvData.phone} /></td>
                         <td><ContactIcons phone={csvData.secondPhone} /></td>
-                        <td className="min-w-[90px]">{csvData.notes || csvData.source || ''}</td>
+                        <td className="min-w-[130px] max-w-[200px]">
+                          <div className="space-y-1">
+                            {extractDeliveryNote(lead) ? (
+                              <p className="line-clamp-1 text-[11.5px] text-[#3b4654] dark:text-slate-200" title={`Invoice note: ${extractDeliveryNote(lead)}`}>
+                                {extractDeliveryNote(lead)}
+                              </p>
+                            ) : csvData.source ? (
+                              <span className="text-[11.5px] text-[#8a94a3]">{csvData.source}</span>
+                            ) : null}
+                            {extractInternalNote(lead) && (
+                              <button
+                                type="button"
+                                onClick={() => setNotesModalLead(lead)}
+                                title={`Internal call note: ${extractInternalNote(lead)}`}
+                                className="inline-flex max-w-full items-center gap-1 truncate rounded bg-indigo-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-indigo-800 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-200"
+                              >
+                                <span className="truncate">Staff: {extractInternalNote(lead)}</span>
+                              </button>
+                            )}
+                            {lead.reminders?.[0] && (
+                              <Link
+                                href="/leads/remind-leads"
+                                title={lead.reminders[0].note ? `Callback note: ${lead.reminders[0].note}` : 'View in Remind Leads'}
+                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                  new Date(lead.reminders[0].remindAt).getTime() <= now.getTime()
+                                    ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-200'
+                                    : isToday(new Date(lead.reminders[0].remindAt))
+                                      ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+                                      : 'bg-blue-50 text-blue-800 dark:bg-blue-950/60 dark:text-blue-200'
+                                }`}
+                              >
+                                <ClockIcon className="h-3 w-3 shrink-0" />
+                                {format(new Date(lead.reminders[0].remindAt), 'MMM d, h:mm a')}
+                              </Link>
+                            )}
+                            {lead.callAttempts > 0 && (
+                              <span className="ml-1 inline-block rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                {lead.callAttempts}× called
+                              </span>
+                            )}
+                          </div>
+                        </td>
                         <td title={lead.product.name}>{lead.product.code}</td>
                         <td className="min-w-[90px]">{lead.assignedTo?.name || '—'}</td>
                         <td>
@@ -544,7 +695,7 @@ export function LeadsClient({
                         <td className="text-center">
                           <input type="checkbox" className="ll-check" checked={isSelected} onChange={() => toggleSelect(lead.id)} aria-label={`Select lead ${lead.number}`} />
                         </td>
-                        <td className="text-center"><NoteLink lead={lead} /></td>
+                        <td className="text-center"><NoteButton lead={lead} onOpen={setNotesModalLead} /></td>
                       </tr>
                     );
                   })
@@ -572,7 +723,24 @@ export function LeadsClient({
                       <Link href={`/leads/${lead.id}${displayedLeads[idx + 1] ? `?nextLeadId=${displayedLeads[idx + 1].id}` : ''}`} className="ll-lead-no">
                         {lead.number}
                       </Link>
-                      <NoteLink lead={lead} />
+                      <NoteButton lead={lead} onOpen={setNotesModalLead} />
+                      {lead.callAttempts > 0 && (
+                        <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          {lead.callAttempts}× called
+                        </span>
+                      )}
+                      {lead.reminders?.[0] && (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            new Date(lead.reminders[0].remindAt).getTime() <= now.getTime()
+                              ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-200'
+                              : 'bg-blue-50 text-blue-800 dark:bg-blue-950/60 dark:text-blue-200'
+                          }`}
+                        >
+                          <ClockIcon className="h-3 w-3" />
+                          {format(new Date(lead.reminders[0].remindAt), 'MMM d, h:mm a')}
+                        </span>
+                      )}
                     </div>
                     <LeadActions lead={lead} user={user} onAction={refreshLeads} tenantConfig={tenantConfig} returnTo={buildUrl()} />
                   </div>
@@ -582,7 +750,8 @@ export function LeadsClient({
                     <CardField label="Address" value={`${csvData.address || ''}${csvData.city ? `, ${csvData.city}` : ''}`} />
                     <div className="col-span-2 min-w-0 sm:col-span-1"><dt className="ll-label">Contact No</dt><dd className="mt-1"><ContactIcons phone={csvData.phone} /></dd></div>
                     <div className="col-span-2 min-w-0 sm:col-span-1"><dt className="ll-label">Contact No 2</dt><dd className="mt-1"><ContactIcons phone={csvData.secondPhone} /></dd></div>
-                    <CardField label="Other" value={csvData.notes || csvData.source || ''} />
+                    <CardField label="Invoice Note / Source" value={extractDeliveryNote(lead) || csvData.source || ''} />
+                    {extractInternalNote(lead) && <CardField label="Internal Note" value={extractInternalNote(lead)} />}
                     <CardField label="Product Code" value={lead.product.code} />
                     <CardField label="Staff" value={lead.assignedTo?.name || '—'} />
                   </dl>
@@ -625,6 +794,51 @@ export function LeadsClient({
           leadIds={assigningIds}
           onClose={() => setAssigningIds(null)}
           onAssigned={refreshLeads}
+        />
+      )}
+
+      {bulkReminderIds && (
+        <LeadReminderModal
+          isOpen
+          onClose={() => setBulkReminderIds(null)}
+          leadIds={bulkReminderIds}
+          leadLabel={`${bulkReminderIds.length} selected lead${bulkReminderIds.length === 1 ? '' : 's'}`}
+          onBulkSaved={() => {
+            setBulkReminderIds(null);
+            refreshLeads();
+          }}
+        />
+      )}
+
+      {notesModalLead && (
+        <LeadNotesModal
+          isOpen
+          onClose={() => setNotesModalLead(null)}
+          leadId={notesModalLead.id}
+          leadLabel={`Lead #${notesModalLead.number}`}
+          customerName={(notesModalLead.csvData as any)?.name}
+          initialDeliveryNote={extractDeliveryNote(notesModalLead)}
+          initialInternalNote={extractInternalNote(notesModalLead)}
+          canEdit={canEdit}
+          onSaved={({ leadId, deliveryNote, internalNotes, historyCount }) => {
+            setLeads((current) =>
+              current.map((item) =>
+                item.id === leadId
+                  ? {
+                      ...item,
+                      notes: deliveryNote || null,
+                      internalNotes: internalNotes || null,
+                      csvData: {
+                        ...(item.csvData as Record<string, unknown>),
+                        notes: deliveryNote,
+                      },
+                      _count: { leadNotes: historyCount },
+                    }
+                  : item,
+              ),
+            );
+            router.refresh();
+          }}
         />
       )}
     </div>

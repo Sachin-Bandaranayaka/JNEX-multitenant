@@ -25,6 +25,7 @@ const leadSchema = z.object({
     discount: z.number().min(0).optional().default(0),
   }),
   productCode: z.string().min(1, 'Product code is required'),
+  internalNote: z.string().trim().max(2000).optional(),
   forceCreate: z.boolean().optional().default(false),
 });
 
@@ -114,10 +115,43 @@ export async function POST(request: Request) {
         });
     }
     
+    const deliveryNote = validatedData.csvData.notes?.trim() || null;
+    const internalNote = validatedData.internalNote?.trim() || null;
+    const initialNotes: Array<{
+      tenantId: string;
+      authorId: string;
+      type: 'DELIVERY' | 'INTERNAL';
+      content: string;
+    }> = [];
+    if (deliveryNote) {
+      initialNotes.push({
+        tenantId: session.user.tenantId,
+        authorId: session.user.id,
+        type: 'DELIVERY',
+        content: deliveryNote,
+      });
+    }
+    if (internalNote) {
+      initialNotes.push({
+        tenantId: session.user.tenantId,
+        authorId: session.user.id,
+        type: 'INTERNAL',
+        content: internalNote,
+      });
+    }
+
     const lead = await prisma.lead.create({
       data: {
         // The entire csvData object, including the new secondPhone, is saved as JSON
-        csvData: validatedData.csvData as unknown as Prisma.JsonObject,
+        csvData: {
+          ...validatedData.csvData,
+          notes: deliveryNote ?? '',
+        } as unknown as Prisma.JsonObject,
+        notes: deliveryNote,
+        internalNotes: internalNote,
+        ...(initialNotes.length > 0
+          ? { leadNotes: { create: initialNotes } }
+          : {}),
         status: 'PENDING' as LeadStatus,
         assignedTo: {
           connect: {

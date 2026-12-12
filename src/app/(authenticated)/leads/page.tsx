@@ -39,6 +39,9 @@ export type LeadWithDetails = PrismaLead & {
     note: string | null;
     status: string;
   }>;
+  _count?: {
+    leadNotes: number;
+  };
 };
 
 export default async function LeadsPage({
@@ -69,6 +72,7 @@ export default async function LeadsPage({
   const rawStatus = resolvedSearchParams.status;
   const statusFilter = typeof rawStatus === 'string' && Object.values(LeadStatus).includes(rawStatus as LeadStatus) ? rawStatus : undefined;
   const staffFilter = typeof resolvedSearchParams.staff === 'string' ? resolvedSearchParams.staff : '';
+  const followUpFilter = typeof resolvedSearchParams.followUp === 'string' ? resolvedSearchParams.followUp : '';
   const searchQuery = resolvedSearchParams.query as string | undefined;
   const rawPage = Number(resolvedSearchParams.page);
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? Math.min(rawPage,100000) : 1;
@@ -107,19 +111,57 @@ export default async function LeadsPage({
     where.status = statusFilter as any;
   }
 
-  // Search query (search in JSON data)
-  if (searchQuery) {
-    where.OR = [
-      { csvData: { path: ['name'], string_contains: searchQuery } },
-      { csvData: { path: ['phone'], string_contains: searchQuery } },
-      { csvData: { path: ['address'], string_contains: searchQuery } },
-    ];
+  // Follow-up & notes filter
+  const andConditions: Prisma.LeadWhereInput[] = [];
+  if (followUpFilter === 'DUE_REMINDER') {
+    andConditions.push({
+      reminders: { some: { status: 'PENDING', remindAt: { lte: new Date() } } },
+    });
+  } else if (followUpFilter === 'HAS_REMINDER') {
+    andConditions.push({
+      reminders: { some: { status: 'PENDING' } },
+    });
+  } else if (followUpFilter === 'HAS_NOTES') {
+    andConditions.push({
+      OR: [
+        { notes: { not: null } },
+        { internalNotes: { not: null } },
+        { leadNotes: { some: {} } },
+      ],
+    });
   }
 
-  // 5. FETCH SECURE DATA WITH PAGINATION
-  const skip = (page - 1) * pageSize;
+  // Search query (search in JSON data + delivery/internal/reminder notes)
+  if (searchQuery) {
+    andConditions.push({
+      OR: [
+        { csvData: { path: ['name'], string_contains: searchQuery } },
+        { csvData: { path: ['phone'], string_contains: searchQuery } },
+        { csvData: { path: ['address'], string_contains: searchQuery } },
+        { notes: { contains: searchQuery, mode: 'insensitive' } },
+        { internalNotes: { contains: searchQuery, mode: 'insensitive' } },
+        { reminderNote: { contains: searchQuery, mode: 'insensitive' } },
+      ],
+    });
+  }
+  if (andConditions.length > 0) {
+    where.AND = andConditions;
+  }
 
-  const [statusGroups, totalCount, tenant] = await Promise.all([
+  // 5. FETCH SECURE DATA WITH PAGINATION + TENANT/ASSIGNEE REMINDER SUMMARY
+  const skip = (page - 1) * pageSize;
+  const now = new Date();
+  const slOffsetMs = 5.5 * 60 * 60 * 1000;
+  const slNow = new Date(now.getTime() + slOffsetMs);
+  const endOfSlToday = new Date(
+    Date.UTC(slNow.getUTCFullYear(), slNow.getUTCMonth(), slNow.getUTCDate(), 23, 59, 59, 999) - slOffsetMs,
+  );
+  const reminderLeadScope: Prisma.LeadWhereInput = {
+    status: { in: ['PENDING', 'NO_ANSWER'] },
+    ...(session.user.role === 'TEAM_MEMBER' ? { userId: session.user.id } : {}),
+  };
+
+  const [statusGroups, totalCount, tenant, dueNowReminders, laterTodayReminders] = await Promise.all([
     prisma.lead.groupBy({
       by: ['status'],
       where,
@@ -137,6 +179,12 @@ export default async function LeadsPage({
         royalExpressApiKey: true,
         royalExpressOrderPrefix: true,
       }
+    }),
+    prisma.leadReminder.count({
+      where: { status: 'PENDING', remindAt: { lte: now }, lead: reminderLeadScope },
+    }),
+    prisma.leadReminder.count({
+      where: { status: 'PENDING', remindAt: { gt: now, lte: endOfSlToday }, lead: reminderLeadScope },
     }),
   ]);
 
@@ -161,6 +209,7 @@ export default async function LeadsPage({
       include: {
         product: true,
         assignedTo: true,
+        _count: { select: { leadNotes: true } },
         reminders: {
           where: { status: 'PENDING' },
           orderBy: { remindAt: 'asc' },
@@ -215,6 +264,10 @@ export default async function LeadsPage({
       currentPage={page}
       pageSize={pageSize}
       filterStaff={filterStaff}
+      reminderSummary={{
+        dueNow: dueNowReminders,
+        laterToday: laterTodayReminders,
+      }}
       tenantConfig={tenant ? {
         fardaExpressClientId: tenant.fardaExpressClientId || undefined,
         fardaExpressApiKey: tenant.fardaExpressApiKey || undefined,

@@ -104,10 +104,11 @@ export function Notifications() {
         if (active.current && notification.orderId) router.push(`/orders/${notification.orderId}`);
     };
     const unreadCount = notifications.filter(notification => !notification.read).length;
+    const dueRemindersCount = workload?.dueReminders ?? 0;
     const workloadLinks = workload ? [
-        { count: workload.pendingLeads, label: workload.scope === 'assigned' ? 'Your pending leads' : 'Pending leads', href: '/leads' },
-        { count: workload.dueReminders, label: 'Due lead reminders', href: '/leads/remind-leads' },
-        { count: workload.lowStockProducts, label: 'Low-stock products', href: '/inventory' },
+        { count: workload.pendingLeads, label: workload.scope === 'assigned' ? 'Your pending leads' : 'Pending leads', href: '/leads', urgent: false },
+        { count: workload.dueReminders, label: 'Due lead reminders', href: '/leads/remind-leads?tab=due', urgent: dueRemindersCount > 0 },
+        { count: workload.lowStockProducts, label: 'Low-stock products', href: '/inventory', urgent: false },
     ].filter(item => item.count !== null) : [];
     const workloadCategories = workloadLinks.filter(item => (item.count ?? 0) > 0).length;
 
@@ -116,7 +117,11 @@ export function Notifications() {
             {({ open, close }) => <>
                 <Popover.Button aria-label="Notifications" title={`${unreadCount} unread notifications${workloadState === 'ready' ? `; ${workloadCategories} current workload categories need attention` : ''}`} onClick={() => { if (!open) { fetchNotifications(); fetchWorkload(); } }} className={`relative rounded-full p-2 text-gray-200 hover:bg-white/10 hover:text-white transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-300 ${open ? 'bg-white/10 text-white' : ''}`}>
                     <BellIcon className="h-5 w-5" aria-hidden="true" />
-                    {unreadCount > 0 && <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-red-500 ring-2 ring-background" />}
+                    {unreadCount > 0 ? (
+                        <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-red-500 ring-2 ring-background" />
+                    ) : dueRemindersCount > 0 ? (
+                        <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-400 ring-2 ring-background" />
+                    ) : null}
                     {workloadCategories > 0 && <span className="sr-only">{workloadCategories} workload categories need attention.</span>}
                 </Popover.Button>
                 <Transition as={Fragment} enter="transition ease-out duration-200" enterFrom="opacity-0 translate-y-1" enterTo="opacity-100 translate-y-0" leave="transition ease-in duration-150" leaveFrom="opacity-100 translate-y-0" leaveTo="opacity-0 translate-y-1">
@@ -127,7 +132,7 @@ export function Notifications() {
                                 <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Current workload</h3>
                                 <p className="mt-1 text-xs text-muted-foreground">Live counts update as work is resolved. These are separate from unread notifications.</p>
                                 {workloadState === 'loading' ? <p role="status" className="mt-3 text-xs text-muted-foreground">Loading current workload…</p> : workloadState === 'error' ? <div role="alert" className="mt-3"><p className="text-xs text-destructive">Current workload could not be refreshed.</p><button onClick={fetchWorkload} className="mt-2 text-xs font-medium text-primary underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">Retry workload</button></div> : <div className="mt-3 space-y-1">
-                                    {workloadLinks.map(item => <Link key={item.href} href={item.href} onClick={() => close()} className="flex items-center justify-between gap-3 rounded-md px-2 py-2 text-sm text-foreground hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"><span>{item.label}</span><span className={`shrink-0 font-semibold tabular-nums ${(item.count ?? 0) > 0 ? 'text-primary' : 'text-muted-foreground'}`}>{item.count?.toLocaleString()}</span></Link>)}
+                                    {workloadLinks.map(item => <Link key={item.href} href={item.href} onClick={() => close()} className={`flex items-center justify-between gap-3 rounded-md px-2 py-2 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${item.urgent ? 'bg-red-50 text-red-900 hover:bg-red-100 dark:bg-red-950/40 dark:text-red-200 dark:hover:bg-red-950/60' : 'text-foreground hover:bg-accent'}`}><span>{item.label}</span><span className={`shrink-0 font-semibold tabular-nums ${item.urgent ? 'rounded-full bg-red-600 px-2 py-0.5 text-xs text-white' : (item.count ?? 0) > 0 ? 'text-primary' : 'text-muted-foreground'}`}>{item.count?.toLocaleString()}</span></Link>)}
                                 </div>}
                             </section>}
                             <section aria-label="Notification history" className="mt-4">

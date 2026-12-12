@@ -9,6 +9,7 @@ export const dynamic = 'force-dynamic';
 
 const statusSchema = z.object({
     status: z.enum(['PENDING', 'CONFIRMED', 'NO_ANSWER', 'REJECTED', 'DELETED']),
+    note: z.string().trim().max(2000).optional(),
 });
 
 export async function PUT(
@@ -66,6 +67,7 @@ export async function PUT(
         // "Status Changed" filter.
         const statusActuallyChanged = lead.status !== validatedData.status;
         const isClosingLead = ['CONFIRMED', 'REJECTED', 'DELETED'].includes(validatedData.status);
+        const outcomeNote = validatedData.note?.trim() || null;
 
         const updatedLead = await prisma.lead.update({
             where: { id: resolvedParams.leadId },
@@ -74,6 +76,7 @@ export async function PUT(
                 ...(validatedData.status === 'NO_ANSWER' ? { callAttempts: { increment: 1 } } : {}),
                 ...(statusActuallyChanged ? { statusChangedAt: new Date() } : {}),
                 ...(isClosingLead ? { reminderDate: null, reminderNote: null } : {}),
+                ...(outcomeNote ? { internalNotes: outcomeNote } : {}),
             },
             include: {
                 product: true,
@@ -81,6 +84,18 @@ export async function PUT(
                 order: true,
             },
         });
+
+        if (outcomeNote && session.user.id) {
+            await prisma.leadNote.create({
+                data: {
+                    tenantId: session.user.tenantId,
+                    leadId: lead.id,
+                    authorId: session.user.id,
+                    type: 'INTERNAL',
+                    content: outcomeNote,
+                },
+            });
+        }
 
         if (isClosingLead) {
             await prisma.leadReminder.updateMany({

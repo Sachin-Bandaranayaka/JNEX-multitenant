@@ -261,6 +261,11 @@ export function LeadActions({
     const isOpen = lead.status === 'PENDING' || lead.status === 'NO_ANSWER';
     const leadWithReminder = lead as LeadWithReminder;
     const activeReminder = leadWithReminder.activeReminder ?? leadWithReminder.reminders?.[0] ?? null;
+    const reminderTime = activeReminder?.remindAt ? new Date(activeReminder.remindAt) : null;
+    const isReminderOverdue = Boolean(reminderTime && !Number.isNaN(reminderTime.getTime()) && reminderTime.getTime() <= Date.now());
+    const reminderTooltip = activeReminder && reminderTime && !Number.isNaN(reminderTime.getTime())
+        ? `${isReminderOverdue ? 'Overdue' : 'Reminder'}: ${format(reminderTime, 'MMM d, h:mm a')}${activeReminder.note ? ` — ${activeReminder.note}` : ''}`
+        : 'Set Reminder';
     // A confirmed lead that already has an order gets a quick link to it.
     const isConfirmedWithOrder = lead.status === 'CONFIRMED' && !!lead.order;
 
@@ -350,11 +355,19 @@ export function LeadActions({
                             <button
                                 type="button"
                                 onClick={() => setIsReminderModalOpen(true)}
-                                title={activeReminder ? 'Reschedule Reminder' : 'Set Reminder'}
+                                title={reminderTooltip}
                                 aria-label={activeReminder ? `Reschedule reminder for lead ${lead.number}` : `Set reminder for lead ${lead.number}`}
-                                className={`ll-act is-remind${activeReminder ? ' is-active' : ''}`}
+                                className={`ll-act is-remind relative${activeReminder ? (isReminderOverdue ? ' is-overdue' : ' is-active') : ''}`}
                             >
                                 {clock}
+                                {activeReminder && (
+                                    <span
+                                        aria-hidden="true"
+                                        className={`absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-1 ring-white dark:ring-slate-900 ${
+                                            isReminderOverdue ? 'bg-red-600' : 'bg-blue-600'
+                                        }`}
+                                    />
+                                )}
                             </button>
                         ) : disabled('Set Reminder', clock, 'is-remind')}
 
@@ -398,6 +411,10 @@ export function LeadActions({
                     leadLabel={`Lead #${lead.number}`}
                     existingReminder={activeReminder}
                     onSaved={() => {
+                        router.refresh();
+                        onAction();
+                    }}
+                    onCancelled={() => {
                         router.refresh();
                         onAction();
                     }}

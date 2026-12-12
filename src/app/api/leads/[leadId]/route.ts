@@ -1,4 +1,5 @@
 import { getScopedPrismaClient, prisma as globalPrisma } from '@/lib/prisma';
+import { extractDeliveryNote, mergeCsvDataWithNote } from '@/lib/lead-notes';
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
@@ -7,6 +8,7 @@ import { z } from 'zod';
 const leadUpdateSchema = z.object({
   productCode: z.string(),
   csvData: z.any(),
+  internalNote: z.string().trim().max(2000).optional(),
   reminderDate: z.string().nullable().optional(),
   reminderNote: z.string().nullable().optional(),
 });
@@ -83,6 +85,21 @@ export async function GET(
       include: {
         product: true,
         assignedTo: { select: { id: true, name: true, email: true } },
+        reminders: {
+          orderBy: { createdAt: 'desc' },
+          take: 25,
+          include: {
+            createdBy: { select: { id: true, name: true } },
+            completedBy: { select: { id: true, name: true } },
+          },
+        },
+        leadNotes: {
+          orderBy: { createdAt: 'desc' },
+          take: 50,
+          include: {
+            author: { select: { id: true, name: true, email: true, role: true } },
+          },
+        },
         order: { include: { product: true } }
       }
     });
@@ -157,27 +174,127 @@ export async function PUT(
       return NextResponse.json({ error: 'Product not found for this tenant' }, { status: 404 });
     }
 
-    const nextReminderDate = validatedData.reminderDate ? new Date(validatedData.reminderDate) : null;
-    const nextReminderNote = validatedData.reminderNote ?? null;
-    const reminderChanged =
-      lead.reminderDate?.getTime() !== nextReminderDate?.getTime()
-      || (lead.reminderNote ?? null) !== nextReminderNote;
+    const hasReminderFields =
+      Object.prototype.hasOwnProperty.call(data, 'reminderDate') ||
+      Object.prototype.hasOwnProperty.call(data, 'reminderNote');
 
-    // Securely update the lead.
+    const nextReminderDate = hasReminderFields
+      ? validatedData.reminderDate
+        ? new Date(validatedData.reminderDate)
+        : null
+      : lead.reminderDate;
+
+    if (
+      hasReminderFields &&
+      nextReminderDate &&
+      Number.isNaN(nextReminderDate.getTime())
+    ) {
+      return NextResponse.json({ error: 'Invalid reminder date' }, { status: 400 });
+    }
+
+    const nextReminderNote = hasReminderFields
+      ? validatedData.reminderNote?.trim() || null
+      : lead.reminderNote;
+
+    const reminderDateChanged =
+      hasReminderFields &&
+      (lead.reminderDate?.getTime() ?? null) !== (nextReminderDate?.getTime() ?? null);
+    const reminderNoteChanged =
+      hasReminderFields &&
+      (lead.reminderNote ?? null) !== (nextReminderNote ?? null);
+    const reminderChanged = reminderDateChanged || reminderNoteChanged;
+
+    if (
+      reminderDateChanged &&
+      nextReminderDate &&
+      nextReminderDate.getTime() <= Date.now()
+    ) {
+      return NextResponse.json(
+        { error: 'Reminder time must be in the future' },
+        { status: 400 },
+      );
+    }
+
+    const incomingCsv =
+      validatedData.csvData && typeof validatedData.csvData === 'object'
+        ? (validatedData.csvData as Record<string, unknown>)
+        : {};
+    const hasIncomingDeliveryNote = Object.prototype.hasOwnProperty.call(incomingCsv, 'notes');
+    const previousDeliveryNote = extractDeliveryNote(lead) || null;
+    const nextDeliveryNote = hasIncomingDeliveryNote
+      ? typeof incomingCsv.notes === 'string' && incomingCsv.notes.trim()
+        ? incomingCsv.notes.trim()
+        : null
+      : previousDeliveryNote;
+    const mergedCsvData = mergeCsvDataWithNote(lead.csvData, incomingCsv, nextDeliveryNote);
+    const newInternalNote = validatedData.internalNote?.trim() || null;
+
+    // Securely update the lead without overwriting existing csvData keys or
+    // clobbering reminder timestamps when reminder fields were not edited.
     const updatedLead = await prisma.lead.update({
       where: { id: resolvedParams.leadId },
       data: {
-        csvData: validatedData.csvData as unknown as Prisma.JsonObject,
+        csvData: mergedCsvData as unknown as Prisma.JsonObject,
         productCode: validatedData.productCode,
-        reminderDate: nextReminderDate,
-        reminderNote: nextReminderNote,
+        notes: nextDeliveryNote,
+        ...(newInternalNote ? { internalNotes: newInternalNote } : {}),
+        ...(hasReminderFields
+          ? {
+              reminderDate: nextReminderDate,
+              reminderNote: nextReminderNote,
+            }
+          : {}),
       },
       include: {
         product: true,
         assignedTo: { select: { id: true, name: true, email: true } },
+        reminders: {
+          orderBy: { createdAt: 'desc' },
+          take: 25,
+          include: {
+            createdBy: { select: { id: true, name: true } },
+            completedBy: { select: { id: true, name: true } },
+          },
+        },
+        leadNotes: {
+          orderBy: { createdAt: 'desc' },
+          take: 50,
+          include: {
+            author: { select: { id: true, name: true, email: true, role: true } },
+          },
+        },
         order: { include: { product: true } }
       },
     });
+
+    const notesToLog: Array<{
+      tenantId: string;
+      leadId: string;
+      authorId: string;
+      type: 'DELIVERY' | 'INTERNAL';
+      content: string;
+    }> = [];
+    if (hasIncomingDeliveryNote && nextDeliveryNote !== previousDeliveryNote) {
+      notesToLog.push({
+        tenantId: session.user.tenantId,
+        leadId: lead.id,
+        authorId: session.user.id,
+        type: 'DELIVERY',
+        content: nextDeliveryNote || 'Cleared delivery / invoice note',
+      });
+    }
+    if (newInternalNote) {
+      notesToLog.push({
+        tenantId: session.user.tenantId,
+        leadId: lead.id,
+        authorId: session.user.id,
+        type: 'INTERNAL',
+        content: newInternalNote,
+      });
+    }
+    if (notesToLog.length > 0) {
+      await globalPrisma.leadNote.createMany({ data: notesToLog });
+    }
 
     // Keep the legacy edit form compatible with the auditable reminder queue.
     // A changed date closes the previous record and creates a new history entry.

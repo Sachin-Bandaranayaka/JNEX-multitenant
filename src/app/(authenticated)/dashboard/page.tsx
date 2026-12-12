@@ -8,9 +8,20 @@ function monthKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
 
-async function getDashboardData(tenantId: string) {
+async function getDashboardData(
+  tenantId: string,
+  user: { id: string; role: string; permissions?: string[] },
+) {
   const prisma = getScopedPrismaClient(tenantId);
   const now = new Date();
+  const canViewLeads =
+    user.role === "ADMIN" ||
+    user.role === "SUPER_ADMIN" ||
+    Boolean(user.permissions?.includes("VIEW_LEADS"));
+  const reminderLeadScope = {
+    status: { in: [LeadStatus.PENDING, LeadStatus.NO_ANSWER] },
+    ...(user.role === "TEAM_MEMBER" ? { userId: user.id } : {}),
+  };
   const startOfToday = new Date(now);
   startOfToday.setHours(0, 0, 0, 0);
   const startOfTomorrow = new Date(startOfToday);
@@ -25,7 +36,7 @@ async function getDashboardData(tenantId: string) {
   const chartStart = new Date(startOfToday.getFullYear(), startOfToday.getMonth() - (chartMonths - 1), 1);
 
   const orderSummaryStart = startOfWeek < startOfMonth ? startOfWeek : startOfMonth;
-  const [chartOrders, leads, summaryOrders] = await Promise.all([
+  const [chartOrders, leads, summaryOrders, dueNowCallbacks, laterTodayCallbacks, upcomingCallbacks] = await Promise.all([
     prisma.order.findMany({
       where: {
         OR: [
@@ -46,6 +57,25 @@ async function getDashboardData(tenantId: string) {
       where: { createdAt: { gte: orderSummaryStart, lt: startOfTomorrow } },
       select: { createdAt: true, status: true, total: true },
     }),
+    canViewLeads
+      ? prisma.leadReminder.count({
+          where: { status: "PENDING", remindAt: { lte: now }, lead: reminderLeadScope },
+        })
+      : Promise.resolve(null),
+    canViewLeads
+      ? prisma.leadReminder.count({
+          where: {
+            status: "PENDING",
+            remindAt: { gt: now, lt: startOfTomorrow },
+            lead: reminderLeadScope,
+          },
+        })
+      : Promise.resolve(null),
+    canViewLeads
+      ? prisma.leadReminder.count({
+          where: { status: "PENDING", remindAt: { gte: startOfTomorrow }, lead: reminderLeadScope },
+        })
+      : Promise.resolve(null),
   ]);
 
   type SummaryBucket = { count: number; total: number };
@@ -136,6 +166,13 @@ async function getDashboardData(tenantId: string) {
       conversionRate: totalLeads ? (convertedLeads / totalLeads) * 100 : 0,
     },
     orderSummaries,
+    reminders: canViewLeads
+      ? {
+          dueNow: dueNowCallbacks ?? 0,
+          laterToday: laterTodayCallbacks ?? 0,
+          upcoming: upcomingCallbacks ?? 0,
+        }
+      : null,
   };
 }
 
@@ -144,6 +181,6 @@ export default async function DashboardPage() {
   if (!session?.user?.tenantId) redirect("/auth/signin");
   if (session.user.role !== "ADMIN" && !session.user.permissions?.includes("VIEW_DASHBOARD")) redirect("/unauthorized");
 
-  const dashboardData = await getDashboardData(session.user.tenantId);
+  const dashboardData = await getDashboardData(session.user.tenantId, session.user);
   return <DashboardClient initialData={dashboardData} userName={session.user.name} />;
 }

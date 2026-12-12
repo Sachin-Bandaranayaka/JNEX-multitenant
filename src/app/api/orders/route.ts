@@ -4,6 +4,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { z } from 'zod';
 import { LeadStatus, OrderStatus, Prisma } from '@prisma/client';
+import { extractDeliveryNote } from '@/lib/lead-notes';
 import { claimOrderCode } from '@/lib/order-code';
 import { leadQuantity } from '@/lib/orders';
 
@@ -216,7 +217,7 @@ export async function POST(request: Request) {
                     customerAddress: csvData.address,
                     customerCity: csvData.city || '',
                     customerEmail: csvData.email || null,
-                    notes: csvData.notes || null,
+                    notes: extractDeliveryNote(lead) || null,
                     product: {
                         connect: { id: lead.product.id },
                     },

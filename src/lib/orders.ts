@@ -5,6 +5,7 @@ import { LeadStatus, OrderStatus, Prisma, ShippingProvider } from '@prisma/clien
 import { createNotification } from '@/lib/notifications';
 import { CreateOrderData } from '@/types/orders';
 import { transitionOrder } from '@/lib/order-workflow';
+import { extractDeliveryNote } from '@/lib/lead-notes';
 import { claimOrderCode } from '@/lib/order-code';
 
 const sendOrderConfirmationEmail = typeof window === 'undefined' ? require('./email').sendOrderConfirmationEmail : null;
@@ -92,7 +93,7 @@ export async function createOrderFromLead(data: CreateOrderData) {
           shippingCityId: data.shippingLocation?.cityId,
           shippingCityName: data.shippingLocation?.cityName,
           customerEmail: csvData.email,
-          notes: csvData.notes,
+          notes: extractDeliveryNote(lead) || null,
           shippingProvider: tenant.defaultShippingProvider === ShippingProvider.ROYAL_EXPRESS
             ? null
             : tenant.defaultShippingProvider || ShippingProvider.FARDA_EXPRESS,

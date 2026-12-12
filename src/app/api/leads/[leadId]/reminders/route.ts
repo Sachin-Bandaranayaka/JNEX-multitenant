@@ -9,6 +9,7 @@ export const dynamic = 'force-dynamic';
 const createReminderSchema = z.object({
   remindAt: z.string().datetime(),
   note: z.string().trim().max(1000).nullable().optional(),
+  logToCallNotes: z.boolean().optional(),
 });
 
 function canEditLeads(role: string | undefined, permissions: string[] | undefined) {
@@ -83,8 +84,23 @@ export async function POST(
 
       await tx.lead.update({
         where: { id: leadId },
-        data: { reminderDate: remindAt, reminderNote: note },
+        data: {
+          reminderDate: remindAt,
+          reminderNote: note,
+          ...(data.logToCallNotes && note ? { internalNotes: note } : {}),
+        },
       });
+      if (data.logToCallNotes && note) {
+        await tx.leadNote.create({
+          data: {
+            tenantId: session.user.tenantId,
+            leadId,
+            authorId: session.user.id,
+            type: 'INTERNAL',
+            content: note,
+          },
+        });
+      }
       return created;
     });
 

@@ -8,6 +8,7 @@ import { OrderJourneyHeader } from '@/components/orders/order-journey-header';
 import { OrderSummaryCard } from '@/components/orders/order-summary-card';
 import { Invoice } from '@/components/orders/invoice';
 import { PrintButton } from '@/components/orders/print-button';
+import { OrderNotesButton } from '@/components/orders/order-notes-button';
 import { CancelOrderButton } from '@/components/orders/cancel-order-button';
 import { OrderDetailInvoiceSection } from '@/components/orders/order-detail-invoice-section';
 import { ArrowLeftIcon } from '@heroicons/react/24/outline';
@@ -108,8 +109,22 @@ export default async function OrderDetailsPage({ params, searchParams }: OrderDe
                         </div>
                         <h1 className="text-3xl font-bold text-foreground tracking-tight">{order.orderCode ? `Order ${order.orderCode}` : `Order #${order.number}`}</h1>
                     </div>
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
                         <OrderStatusBadge status={order.status} />
+                        {order.lead && (
+                            <OrderNotesButton
+                                leadId={order.lead.id}
+                                leadNumber={order.lead.number}
+                                customerName={order.customerName}
+                                deliveryNote={order.notes}
+                                internalNote={order.lead.internalNotes}
+                                canEdit={
+                                    session.user.role === 'ADMIN' ||
+                                    Boolean(session.user.permissions?.includes('EDIT_ORDERS')) ||
+                                    Boolean(session.user.permissions?.includes('EDIT_LEADS'))
+                                }
+                            />
+                        )}
                         {['PENDING', 'CONFIRMED'].includes(order.status) && !order.shippedAt && !order.trackingNumber && <OrderDetailActions order={order} user={session.user} hasTransExpress={Boolean(tenant.transExpressApiKey)} />}
                         {!isFulfillmentFlow && <PrintButton />}
                     </div>

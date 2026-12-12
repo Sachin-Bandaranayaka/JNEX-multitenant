@@ -7,12 +7,21 @@ import { z } from 'zod';
 export const dynamic = 'force-dynamic';
 
 const updateReminderSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('complete') }),
-  z.object({ action: z.literal('cancel') }),
+  z.object({
+    action: z.literal('complete'),
+    outcomeStatus: z.enum(['NO_ANSWER', 'REJECTED']).optional(),
+    outcomeNote: z.string().trim().max(2000).optional(),
+  }),
+  z.object({
+    action: z.literal('cancel'),
+    outcomeNote: z.string().trim().max(2000).optional(),
+  }),
   z.object({
     action: z.literal('reschedule'),
     remindAt: z.string().datetime(),
     note: z.string().trim().max(1000).nullable().optional(),
+    outcomeStatus: z.enum(['NO_ANSWER']).optional(),
+    outcomeNote: z.string().trim().max(2000).optional(),
   }),
 ]);
 
@@ -58,6 +67,9 @@ export async function PATCH(
       }
       const note = data.note === undefined ? reminder.note : data.note || null;
 
+      const outcomeNote = data.outcomeNote?.trim() || null;
+      const markNoAnswer = data.outcomeStatus === 'NO_ANSWER';
+
       const replacement = await prisma.$transaction(async (tx) => {
         await tx.leadReminder.update({
           where: { id: reminder.id },
@@ -87,14 +99,41 @@ export async function PATCH(
         });
         await tx.lead.update({
           where: { id: reminder.leadId },
-          data: { reminderDate: remindAt, reminderNote: note },
+          data: {
+            reminderDate: remindAt,
+            reminderNote: note,
+            ...(markNoAnswer
+              ? {
+                  status: 'NO_ANSWER',
+                  callAttempts: { increment: 1 },
+                  ...(reminder.lead.status !== 'NO_ANSWER'
+                    ? { statusChangedAt: new Date() }
+                    : {}),
+                }
+              : {}),
+            ...(outcomeNote ? { internalNotes: outcomeNote } : {}),
+          },
         });
+        if (outcomeNote) {
+          await tx.leadNote.create({
+            data: {
+              tenantId: session.user.tenantId,
+              leadId: reminder.leadId,
+              authorId: session.user.id,
+              type: 'INTERNAL',
+              content: outcomeNote,
+            },
+          });
+        }
         return created;
       });
       return NextResponse.json(replacement);
     }
 
     const nextStatus = data.action === 'complete' ? 'COMPLETED' : 'CANCELLED';
+    const outcomeStatus = data.action === 'complete' ? data.outcomeStatus : undefined;
+    const outcomeNote = data.outcomeNote?.trim() || null;
+
     const updated = await prisma.$transaction(async (tx) => {
       const result = await tx.leadReminder.update({
         where: { id: reminder.id },
@@ -106,8 +145,34 @@ export async function PATCH(
       });
       await tx.lead.update({
         where: { id: reminder.leadId },
-        data: { reminderDate: null, reminderNote: null },
+        data: {
+          reminderDate: null,
+          reminderNote: null,
+          ...(outcomeStatus
+            ? {
+                status: outcomeStatus,
+                ...(outcomeStatus === 'NO_ANSWER'
+                  ? { callAttempts: { increment: 1 } }
+                  : {}),
+                ...(reminder.lead.status !== outcomeStatus
+                  ? { statusChangedAt: new Date() }
+                  : {}),
+              }
+            : {}),
+          ...(outcomeNote ? { internalNotes: outcomeNote } : {}),
+        },
       });
+      if (outcomeNote) {
+        await tx.leadNote.create({
+          data: {
+            tenantId: session.user.tenantId,
+            leadId: reminder.leadId,
+            authorId: session.user.id,
+            type: 'INTERNAL',
+            content: outcomeNote,
+          },
+        });
+      }
       return result;
     });
 

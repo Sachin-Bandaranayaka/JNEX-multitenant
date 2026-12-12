@@ -29,6 +29,8 @@ interface Product {
 interface PrefilledLead {
   id: string;
   productCode: string;
+  notes?: string | null;
+  internalNotes?: string | null;
   product: { id: string; name: string; code: string; price: number };
   csvData: {
     name?: string;
@@ -61,6 +63,7 @@ const leadSchema = z.object({
   secondPhone: z.string().optional(),
   email: z.string().email('Enter a valid email address').optional().or(z.literal('')),
   notes: z.string().optional(),
+  internalNote: z.string().max(2000).optional(),
   source: z.enum(['Facebook', 'WhatsApp', 'Advertisement', 'Other']),
 });
 
@@ -103,7 +106,8 @@ export function LeadForm({ products, prefilledLead, returnTo = '/leads', hasTran
     email: prefilledLead?.csvData.email || '',
     address: prefilledLead?.csvData.address || '',
     city: prefilledLead?.csvData.city || '',
-    notes: prefilledLead?.csvData.notes || '',
+    notes: prefilledLead?.notes?.trim() || prefilledLead?.csvData.notes || '',
+    internalNote: '',
     source: initialSource === 'WhatsApp' || initialSource === 'Advertisement' || initialSource === 'Other'
       ? initialSource
       : 'Facebook',
@@ -195,7 +199,11 @@ export function LeadForm({ products, prefilledLead, returnTo = '/leads', hasTran
         const updateResponse = await fetch(`/api/leads/${prefilledLead.id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ csvData, productCode: stagedProduct.product.code }),
+          body: JSON.stringify({
+            csvData,
+            productCode: stagedProduct.product.code,
+            ...(validated.internalNote?.trim() ? { internalNote: validated.internalNote.trim() } : {}),
+          }),
         });
         const updated = await updateResponse.json();
         if (!updateResponse.ok) throw new Error(updated.error || 'Failed to update lead details.');
@@ -219,7 +227,12 @@ export function LeadForm({ products, prefilledLead, returnTo = '/leads', hasTran
         const response = await fetch('/api/leads', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ csvData, productCode: stagedProduct.product.code, forceCreate }),
+          body: JSON.stringify({
+            csvData,
+            productCode: stagedProduct.product.code,
+            ...(validated.internalNote?.trim() ? { internalNote: validated.internalNote.trim() } : {}),
+            forceCreate,
+          }),
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Failed to create lead.');
@@ -298,8 +311,17 @@ export function LeadForm({ products, prefilledLead, returnTo = '/leads', hasTran
           <FieldRow label="Email" htmlFor="email">
             <input id="email" type="email" value={formData.email || ''} onChange={(event) => setField('email', event.target.value)} placeholder="Optional email address" className={inputClass} />
           </FieldRow>
-          <FieldRow label="Other" htmlFor="notes">
-            <textarea id="notes" rows={2} value={formData.notes || ''} onChange={(event) => setField('notes', event.target.value)} placeholder="Notes or special instructions" className={`${inputClass} h-16 resize-y py-2`} />
+          <FieldRow label="Invoice Note" htmlFor="notes">
+            <textarea id="notes" rows={2} value={formData.notes || ''} onChange={(event) => setField('notes', event.target.value)} placeholder="Delivery instructions (prints on customer invoice)" className={`${inputClass} h-16 resize-y py-2`} />
+            <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">Visible to courier &amp; customer on printed invoice.</p>
+          </FieldRow>
+          <FieldRow label="Internal Note" htmlFor="internalNote">
+            <textarea id="internalNote" rows={2} value={formData.internalNote || ''} onChange={(event) => setField('internalNote', event.target.value)} placeholder="Private staff call note (never printed on invoice)" className={`${inputClass} h-16 resize-y py-2`} />
+            {prefilledLead?.internalNotes && (
+              <p className="mt-1 text-[11px] text-indigo-600 dark:text-indigo-400">
+                Latest staff note: “{prefilledLead.internalNotes}”
+              </p>
+            )}
           </FieldRow>
           <FieldRow label="Lead From">
             <div className="flex min-h-10 flex-wrap items-center gap-x-5 gap-y-2">

@@ -17,6 +17,7 @@ interface OrderSummaryCardProps {
         unitPrice?: number | null; deliveryFee?: number | null; prepaidAmount?: number | null; codAmount?: number | null;
         discount?: number;
         notes?: string | null;
+        lead?: { internalNotes?: string | null } | null;
         assignedTo?: { name?: string | null } | null;
         shippingProvider?: string | null;
         trackingNumber?: string | null;
@@ -97,7 +98,24 @@ export function OrderSummaryCard({ order }: OrderSummaryCardProps) {
                     <h3 className="text-sm font-semibold text-foreground mb-3">Return / RTO information</h3>
                     {returnEvents.length ? <ul className="space-y-3">{returnEvents.map(event => <li key={event.id} className="text-sm text-foreground"><p className="font-medium">{statusLabel(event.status)} · {dateLabel(event.timestamp)}</p><p className="mt-1 text-muted-foreground">{event.description || 'No reason recorded'}{event.location ? ` · ${event.location}` : ''}</p></li>)}</ul> : <p className="text-sm text-muted-foreground">{order.status === 'RETURNED' ? 'Order returned. Return date and reason not recorded.' : 'No return information recorded.'}</p>}
                 </section>
-                <section className="border-t border-border pt-5"><h3 className="text-sm font-semibold text-foreground mb-2">Notes</h3><p className="text-sm text-muted-foreground whitespace-pre-wrap break-words">{order.notes || 'No notes recorded.'}</p></section>
+                <section className="border-t border-border pt-5 space-y-4">
+                    <div>
+                        <div className="mb-1.5 flex items-center gap-2">
+                            <h3 className="text-sm font-semibold text-foreground">Delivery / Invoice Notes</h3>
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-900 dark:bg-amber-950/60 dark:text-amber-300">Prints on Invoice</span>
+                        </div>
+                        <p className="text-sm text-muted-foreground whitespace-pre-wrap break-words">{order.notes || 'No delivery instructions recorded.'}</p>
+                    </div>
+                    {order.lead?.internalNotes && (
+                        <div className="rounded-lg border border-indigo-200/70 bg-indigo-50/40 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/30">
+                            <div className="mb-1 flex items-center gap-2">
+                                <h4 className="text-xs font-bold uppercase tracking-wide text-indigo-800 dark:text-indigo-300">Latest Internal Staff Note</h4>
+                                <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">Staff Only</span>
+                            </div>
+                            <p className="text-sm text-foreground whitespace-pre-wrap break-words">{order.lead.internalNotes}</p>
+                        </div>
+                    )}
+                </section>
             </div>
         </section>
     );

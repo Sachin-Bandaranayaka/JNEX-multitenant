@@ -27,9 +27,15 @@ export type LeadWithRelations = Prisma.LeadGetPayload<{
         assignedTo: { select: { id: true, name: true, email: true } };
         order: { include: { product: true } };
         reminders: {
-            where: { status: 'PENDING' };
-            orderBy: { remindAt: 'asc' };
-            take: 1;
+            include: {
+                createdBy: { select: { id: true, name: true } };
+                completedBy: { select: { id: true, name: true } };
+            };
+        };
+        leadNotes: {
+            include: {
+                author: { select: { id: true, name: true, email: true, role: true } };
+            };
         };
     }
 }>;
@@ -50,9 +56,19 @@ export default async function LeadDetailsPage({ params }: LeadDetailsPageProps) 
             product: true,
             assignedTo: { select: { id: true, name: true, email: true } },
             reminders: {
-                where: { status: 'PENDING' },
-                orderBy: { remindAt: 'asc' },
-                take: 1,
+                orderBy: { createdAt: 'desc' },
+                take: 25,
+                include: {
+                    createdBy: { select: { id: true, name: true } },
+                    completedBy: { select: { id: true, name: true } },
+                },
+            },
+            leadNotes: {
+                orderBy: { createdAt: 'desc' },
+                take: 50,
+                include: {
+                    author: { select: { id: true, name: true, email: true, role: true } },
+                },
             },
             order: { include: { product: true } }
         }

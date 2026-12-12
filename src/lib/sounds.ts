@@ -115,3 +115,14 @@ export function playClickSound() {
   const t = ctx.currentTime;
   tone(ctx, 1200, t, 0.04, 0.1, 'triangle');
 }
+
+/**
+ * Gentle two-tone bell chime when a scheduled lead callback becomes due.
+ */
+export function playReminderSound() {
+  const ctx = getCtx();
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  tone(ctx, 783.99, t, 0.14, 0.14, 'sine'); // G5
+  tone(ctx, 1174.66, t + 0.13, 0.22, 0.15, 'sine'); // D6
+}
